@@ -1,0 +1,34 @@
+# Build directories
+build/
+out/
+bin/
+*.o
+*.ll
+
+# CMake
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+Makefile
+*.cmake
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Compiled binaries
+yukic
+yukic.exe
+*.out
+*.exe
+
+# Test outputs
+test_output/
+*.log

@@ -1,0 +1,9 @@
+function greet(n: i32) -> void
+    print(n)
+    print(n + 1)
+end
+
+function main() -> i32
+    greet(7)
+    return 0
+end

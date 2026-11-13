@@ -1,0 +1,1 @@
+1:1: error: function 'f' must return an i32 value on every path

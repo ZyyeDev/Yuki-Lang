@@ -1,0 +1,52 @@
+#pragma once
+
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "../error/error.h"
+
+namespace yuki
+{
+
+enum class TokenKind
+{
+    Identifier, Number,
+    Fn, Return, End, Void, I32, If, Else,
+    LeftParen, RightParen, Colon, Comma, Arrow,
+    Plus, Minus, Star, Slash, Equal,
+    Less, LessEqual, Greater, GreaterEqual, EqualEqual, NotEqual,
+    Newline, Eof
+};
+
+struct Token
+{
+    TokenKind kind;
+    std::string text;
+    int line;
+    int column;
+};
+
+class Lexer
+{
+public:
+    explicit Lexer(const std::string& source);
+
+    std::vector<Token> scan();
+
+private:
+    const std::string& source_;
+    std::size_t pos_ = 0;
+    int line_ = 1;
+    int column_ = 1;
+
+    bool at_end() const;
+    char peek() const;
+    char peek_next() const;
+    void advance();
+
+    Token identifier();
+    Token number();
+};
+
+}

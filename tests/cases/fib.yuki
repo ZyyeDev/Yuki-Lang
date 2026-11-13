@@ -1,0 +1,12 @@
+function fib(n: i32) -> i32
+    if n <= 1
+        return n
+    end
+    return fib(n - 1) + fib(n - 2)
+end
+
+function main() -> i32
+    result = fib(10)
+    print(result)
+    return 0
+end

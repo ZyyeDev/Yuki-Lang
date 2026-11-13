@@ -1,0 +1,8 @@
+function main() -> i32
+    x = 1
+    if 2 < 1
+        x = 99
+    end
+    print(x)
+    return 0
+end

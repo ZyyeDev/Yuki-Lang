@@ -1,0 +1,224 @@
+#include "lexer.h"
+
+#include <cctype>
+#include <stdexcept>
+#include <string>
+
+namespace yuki
+{
+
+Lexer::Lexer(const std::string& source) : source_(source) {}
+
+std::vector<Token> Lexer::scan()
+{
+    std::vector<Token> result;
+
+    while (!at_end())
+    {
+        const char c = peek();
+
+        if (c == ' ' || c == '\t' || c == '\r')
+        {
+            advance();
+            continue;
+        }
+
+        if (c == '\n')
+        {
+            result.push_back({TokenKind::Newline, "\n", line_, column_});
+            advance();
+            ++line_;
+            column_ = 1;
+            continue;
+        }
+
+        if (c == '-' && peek_next() == '-')
+        {
+            while (!at_end() && peek() != '\n')
+            {
+                advance();
+            }
+            continue;
+        }
+
+        if (std::isalpha(static_cast<unsigned char>(c)) || c == '_')
+        {
+            result.push_back(identifier());
+            continue;
+        }
+
+        if (std::isdigit(static_cast<unsigned char>(c)))
+        {
+            result.push_back(number());
+            continue;
+        }
+
+        const int start_line = line_;
+        const int start_column = column_;
+
+        if (c == '-' && peek_next() == '>')
+        {
+            advance();
+            advance();
+            result.push_back({TokenKind::Arrow, "->", start_line, start_column});
+            continue;
+        }
+
+        if (c == '<' && peek_next() == '=')
+        {
+            advance();
+            advance();
+            result.push_back({TokenKind::LessEqual, "<=", start_line, start_column});
+            continue;
+        }
+
+        if (c == '>' && peek_next() == '=')
+        {
+            advance();
+            advance();
+            result.push_back({TokenKind::GreaterEqual, ">=", start_line, start_column});
+            continue;
+        }
+
+        if (c == '=' && peek_next() == '=')
+        {
+            advance();
+            advance();
+            result.push_back({TokenKind::EqualEqual, "==", start_line, start_column});
+            continue;
+        }
+
+        if (c == '!' && peek_next() == '=')
+        {
+            advance();
+            advance();
+            result.push_back({TokenKind::NotEqual, "!=", start_line, start_column});
+            continue;
+        }
+
+        if (c == '<')
+        {
+            advance();
+            result.push_back({TokenKind::Less, "<", start_line, start_column});
+            continue;
+        }
+
+        if (c == '>')
+        {
+            advance();
+            result.push_back({TokenKind::Greater, ">", start_line, start_column});
+            continue;
+        }
+
+        TokenKind kind;
+        switch (c)
+        {
+            case '(': kind = TokenKind::LeftParen; break;
+            case ')': kind = TokenKind::RightParen; break;
+            case ':': kind = TokenKind::Colon; break;
+            case ',': kind = TokenKind::Comma; break;
+            case '+': kind = TokenKind::Plus; break;
+            case '-': kind = TokenKind::Minus; break;
+            case '*': kind = TokenKind::Star; break;
+            case '/': kind = TokenKind::Slash; break;
+            case '=': kind = TokenKind::Equal; break;
+            default:
+                throw CompileError(std::string("unexpected character '") + c + "'",
+                                   line_, column_);
+        }
+
+        result.push_back({kind, std::string(1, c), start_line, start_column});
+        advance();
+    }
+
+    result.push_back({TokenKind::Eof, "", line_, column_});
+    return result;
+}
+
+bool Lexer::at_end() const {
+    return pos_ >= source_.size();
+}
+
+char Lexer::peek() const {
+    if (at_end())
+    {
+        return '\0';
+    }
+    return source_[pos_];
+}
+
+char Lexer::peek_next() const {
+    if (pos_ + 1 >= source_.size())
+    {
+        return '\0';
+    }
+    return source_[pos_ + 1];
+}
+
+void Lexer::advance() {
+    if (!at_end())
+    {
+        ++pos_;
+        ++column_;
+    }
+}
+
+Token Lexer::identifier() {
+    const int line = line_;
+    const int column = column_;
+    const std::size_t start = pos_;
+
+    while (std::isalnum(static_cast<unsigned char>(peek())) || peek() == '_')
+    {
+        advance();
+    }
+
+    std::string text = source_.substr(start, pos_ - start);
+    TokenKind kind = TokenKind::Identifier;
+
+    if (text == "function")
+    {
+        kind = TokenKind::Fn;
+    }
+    else if (text == "return")
+    {
+        kind = TokenKind::Return;
+    }
+    else if (text == "end")
+    {
+        kind = TokenKind::End;
+    }
+    else if (text == "void")
+    {
+        kind = TokenKind::Void;
+    }
+    else if (text == "i32")
+    {
+        kind = TokenKind::I32;
+    }
+    else if (text == "if")
+    {
+        kind = TokenKind::If;
+    }
+    else if (text == "else")
+    {
+        kind = TokenKind::Else;
+    }
+
+    return {kind, text, line, column};
+}
+
+Token Lexer::number() {
+    const int line = line_;
+    const int column = column_;
+    const std::size_t start = pos_;
+
+    while (std::isdigit(static_cast<unsigned char>(peek())))
+    {
+        advance();
+    }
+
+    return {TokenKind::Number, source_.substr(start, pos_ - start), line, column};
+}
+
+}

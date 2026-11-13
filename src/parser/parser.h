@@ -1,0 +1,48 @@
+#pragma once
+
+#include "../ast/ast.h"
+#include "../error/error.h"
+#include "../lexer/lexer.h"
+
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace yuki
+{
+
+class Parser
+{
+public:
+    explicit Parser(std::vector<Token> tokens);
+
+    Program parse();
+
+private:
+    std::vector<Token> tokens_;
+    std::size_t current_ = 0;
+
+    const Token& peek() const;
+    const Token& previous() const;
+
+    bool check(TokenKind kind) const;
+    bool match(TokenKind kind);
+    const Token& consume(TokenKind kind, const std::string& message);
+
+    void fail(const Token& token, const std::string& message) const;
+
+    void skip_newlines();
+    void statement_end();
+
+    Function parse_function();
+    StmtPtr parse_statement();
+
+    ExprPtr parse_expression();
+    ExprPtr parse_comparison();
+    ExprPtr parse_addition();
+    ExprPtr parse_multiplication();
+    ExprPtr parse_unary();
+    ExprPtr parse_primary();
+};
+
+}

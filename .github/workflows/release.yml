@@ -1,0 +1,33 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ ubuntu-latest, windows-latest ]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure CMake
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build
+        run: cmake --build build --config Release
+
+      # Single-config generators (Linux) put the binary in build/,
+      # Visual Studio puts it in build/Release/.
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: yukic-${{ runner.os }}
+          path: |
+            build/yukic
+            build/Release/yukic.exe
+          if-no-files-found: error

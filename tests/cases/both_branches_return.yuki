@@ -1,0 +1,13 @@
+function pick(n: i32) -> i32
+    if n < 1
+        return 0
+    else
+        return 1
+    end
+end
+
+function main() -> i32
+    print(pick(0))
+    print(pick(2))
+    return 0
+end

@@ -325,12 +325,13 @@ Value LLVMBackend::emit_expr(const Expr& expr) {
             case BinOp::Sub: instruction = "sub"; break;
             case BinOp::Mul: instruction = "mul"; break;
             case BinOp::Div: instruction = "sdiv"; break;
-            case BinOp::Lt:  instruction = "icmp slt"; is_comparison = true; break;
-            case BinOp::Le:  instruction = "icmp sle"; is_comparison = true; break;
-            case BinOp::Gt:  instruction = "icmp sgt"; is_comparison = true; break;
-            case BinOp::Ge:  instruction = "icmp sge"; is_comparison = true; break;
-            case BinOp::Eq:  instruction = "icmp eq";  is_comparison = true; break;
-            case BinOp::Ne:  instruction = "icmp ne";  is_comparison = true; break;
+            case BinOp::Lt: instruction = "icmp slt"; is_comparison = true; break;
+            case BinOp::Le: instruction = "icmp sle"; is_comparison = true; break;
+            case BinOp::Gt: instruction = "icmp sgt"; is_comparison = true; break;
+            case BinOp::Ge: instruction = "icmp sge"; is_comparison = true; break;
+            case BinOp::Eq: instruction = "icmp eq";  is_comparison = true; break;
+            case BinOp::Ne: instruction = "icmp ne";  is_comparison = true; break;
+            case BinOp::Mod: instruction = "srem"; break;
         }
 
         const std::string result = next_temp();

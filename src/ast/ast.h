@@ -10,7 +10,7 @@ namespace yuki
 {
 enum class BinOp
 {
-    Add, Sub, Mul, Div,
+    Add, Sub, Mul, Div, Mod,
     Lt, Le, Gt, Ge, Eq, Ne
 };
 

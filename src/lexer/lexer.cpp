@@ -122,6 +122,7 @@ std::vector<Token> Lexer::scan()
             case '*': kind = TokenKind::Star; break;
             case '/': kind = TokenKind::Slash; break;
             case '=': kind = TokenKind::Equal; break;
+            case '%': kind = TokenKind::Modulo; break;
             default:
                 throw CompileError(std::string("unexpected character '") + c + "'",
                                    line_, column_);
@@ -203,6 +204,10 @@ Token Lexer::identifier() {
     else if (text == "else")
     {
         kind = TokenKind::Else;
+    }
+    else if (text == "%" || text == "mod")
+    {
+        kind = TokenKind::Modulo;
     }
 
     return {kind, text, line, column};

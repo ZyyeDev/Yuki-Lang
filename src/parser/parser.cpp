@@ -280,16 +280,20 @@ ExprPtr Parser::parse_addition() {
 ExprPtr Parser::parse_multiplication() {
     ExprPtr expr = parse_unary();
 
-    while (check(TokenKind::Star) || check(TokenKind::Slash))
+    while (check(TokenKind::Star) || check(TokenKind::Slash) || check(TokenKind::Modulo))
     {
         BinOp op;
         if (peek().kind == TokenKind::Star)
         {
             op = BinOp::Mul;
         }
-        else
+        else if (peek().kind == TokenKind::Slash)
         {
             op = BinOp::Div;
+        }
+        else if (peek().kind == TokenKind::Modulo)
+        {
+            op = BinOp::Mod;
         }
         const Token& op_token = peek();
         ++current_;

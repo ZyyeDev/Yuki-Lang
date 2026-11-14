@@ -11,12 +11,34 @@ namespace yuki
 
 enum class TokenKind
 {
-    Identifier, Number,
-    Fn, Return, End, Void, I32, If, Else,
-    LeftParen, RightParen, Colon, Comma, Arrow,
-    Plus, Minus, Star, Slash, Equal,
-    Less, LessEqual, Greater, GreaterEqual, EqualEqual, NotEqual,
-    Newline, Eof
+    Identifier,
+    Number,
+    Fn,
+    Return,
+    End,
+    Void,
+    I32,
+    If,
+    Else,
+    LeftParen,
+    RightParen,
+    Colon,
+    Comma,
+    Arrow,
+    Plus,
+    Minus,
+    Star,
+    Slash,
+    Equal,
+    Less,
+    LessEqual,
+    Greater,
+    GreaterEqual, 
+    EqualEqual,
+    NotEqual,
+    Newline,
+    Eof,
+    Modulo
 };
 
 struct Token

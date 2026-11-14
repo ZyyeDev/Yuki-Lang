@@ -6,6 +6,7 @@
 #include <string>
 #include <sstream>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace yuki
 {
@@ -27,6 +28,7 @@ private:
     const Program& program_;
     std::unordered_map<std::string, const Function*> functions_;
     std::unordered_map<std::string, std::string> slots_;
+    std::unordered_set<std::string> consts_;
     std::ostringstream allocas_;
     std::ostringstream body_;
     int temp_ = 0;

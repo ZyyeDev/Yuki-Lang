@@ -81,6 +81,7 @@ std::string LLVMBackend::as_bool(const Value& value) {
 void LLVMBackend::emit_function(std::ostringstream& out, const Function& function) {
     current_function_ = &function;
     slots_.clear();
+    consts_.clear();
     allocas_.str("");
     allocas_.clear();
     body_.str("");
@@ -179,11 +180,20 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
         const std::string value = as_i32(emit_expr(*decl->value));
         const std::string slot = slot_for(decl->name);
         body_ << "  store i32 " << value << ", ptr " << slot << "\n";
+        if (decl->is_const)
+        {
+            consts_.insert(decl->name);
+        }
         return false;
     }
 
     if (const auto* assign = dynamic_cast<const AssignStmt*>(&statement))
     {
+        if (consts_.count(assign->name))
+        {
+            throw CompileError("cannot assign to const variable '" + assign->name + "'",
+                               assign->line, assign->column);
+        }
         const std::string value = as_i32(emit_expr(*assign->value));
         const std::string slot = slot_for(assign->name);
         body_ << "  store i32 " << value << ", ptr " << slot << "\n";

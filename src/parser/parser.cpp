@@ -167,6 +167,10 @@ StmtPtr Parser::parse_statement() {
         return parse_while();
     }
 
+    if (check(TokenKind::Var) || check(TokenKind::Const)){
+        return parse_decl();
+    }
+
     if (check(TokenKind::Identifier) &&
         current_ + 1 < tokens_.size() &&
         tokens_[current_ + 1].kind == TokenKind::Equal){
@@ -218,7 +222,6 @@ StmtPtr Parser::parse_if() {
 }
 
 StmtPtr Parser::parse_while() {
-    match(TokenKind::While);
     const Token& first = previous();
     ExprPtr condition = parse_expression();
     statement_end();
@@ -237,6 +240,16 @@ StmtPtr Parser::parse_while() {
 
     consume(TokenKind::End, "expected 'end' to close while loop");
     return at(std::make_unique<WhileStmt>(std::move(condition), std::move(body)), first);
+}
+
+StmtPtr Parser::parse_decl() {
+    const Token& first = peek();
+    bool is_const = match(TokenKind::Const);
+    match(TokenKind::Var);
+    std::string name = consume(TokenKind::Identifier, "expected variable name").text;
+    consume(TokenKind::Equal, "expected '=' after variable name");
+    ExprPtr value = parse_expression();
+    return at(std::make_unique<DeclStmt>(name, std::move(value), is_const), first);
 }
 
 ExprPtr Parser::parse_expression() {

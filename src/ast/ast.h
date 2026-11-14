@@ -101,6 +101,16 @@ struct WhileStmt : Stmt
         : condition(std::move(cond)), body(std::move(b)) {}
 };
 
+struct DeclStmt : Stmt
+{
+    std::string name;
+    ExprPtr value;
+    bool is_const;
+
+    DeclStmt(std::string n, ExprPtr v, bool c)
+        : name(std::move(n)), value(std::move(v)), is_const(c) {}
+};
+
 struct Function
 {
     std::string name;

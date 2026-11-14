@@ -175,6 +175,13 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
         return true;
     }
 
+    if (const auto* decl = dynamic_cast<const DeclStmt*>(&statement)){
+        const std::string value = as_i32(emit_expr(*decl->value));
+        const std::string slot = slot_for(decl->name);
+        body_ << "  store i32 " << value << ", ptr " << slot << "\n";
+        return false;
+    }
+
     if (const auto* assign = dynamic_cast<const AssignStmt*>(&statement))
     {
         const std::string value = as_i32(emit_expr(*assign->value));

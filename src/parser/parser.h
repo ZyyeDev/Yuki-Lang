@@ -46,6 +46,7 @@ private:
 
     StmtPtr parse_if();
     StmtPtr parse_while();
+    StmtPtr parse_decl();
 };
 
 }

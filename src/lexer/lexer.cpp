@@ -209,9 +209,13 @@ Token Lexer::identifier() {
     {
         kind = TokenKind::While;
     }
-    else if (text == "%" || text == "mod")
+    else if (text == "var")
     {
-        kind = TokenKind::Modulo;
+        kind = TokenKind::Var;
+    }
+    else if (text == "const")
+    {
+        kind = TokenKind::Const;
     }
 
     return {kind, text, line, column};

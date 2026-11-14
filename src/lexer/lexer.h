@@ -21,6 +21,8 @@ enum class TokenKind
     If,
     Else,
     While,
+    Var,
+    Const,
     LeftParen,
     RightParen,
     Colon,

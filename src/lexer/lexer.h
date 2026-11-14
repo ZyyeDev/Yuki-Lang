@@ -20,6 +20,7 @@ enum class TokenKind
     I32,
     If,
     Else,
+    While,
     LeftParen,
     RightParen,
     Colon,
@@ -29,6 +30,7 @@ enum class TokenKind
     Minus,
     Star,
     Slash,
+    Modulo,
     Equal,
     Less,
     LessEqual,
@@ -37,8 +39,7 @@ enum class TokenKind
     EqualEqual,
     NotEqual,
     Newline,
-    Eof,
-    Modulo
+    Eof
 };
 
 struct Token

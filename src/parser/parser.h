@@ -43,6 +43,9 @@ private:
     ExprPtr parse_multiplication();
     ExprPtr parse_unary();
     ExprPtr parse_primary();
+
+    StmtPtr parse_if();
+    StmtPtr parse_while();
 };
 
 }

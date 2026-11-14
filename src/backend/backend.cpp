@@ -239,6 +239,29 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
         return false;
     }
 
+    if (const auto* while_stmt = dynamic_cast<const WhileStmt*>(&statement))
+    {
+        const std::string loop_label = "loop_" + std::to_string(temp_++);
+        const std::string body_label = "body_" + std::to_string(temp_++);
+        const std::string end_label = "end_" + std::to_string(temp_++);
+
+        body_ << "  br label %" << loop_label << "\n";
+
+        body_ << loop_label << ":\n";
+        const std::string cond = as_bool(emit_expr(*while_stmt->condition));
+        body_ << "  br i1 " << cond << ", label %" << body_label << ", label %" << end_label << "\n";
+
+        body_ << body_label << ":\n";
+        const bool body_returns = emit_block(while_stmt->body);
+        if (!body_returns)
+        {
+            body_ << "  br label %" << loop_label << "\n";
+        }
+
+        body_ << end_label << ":\n";
+        return false;
+    }
+
     throw CompileError("internal compiler error: unknown statement",
                        statement.line, statement.column);
 }

@@ -92,6 +92,15 @@ struct IfStmt : Stmt
         : condition(std::move(cond)), then_branch(std::move(then_b)), else_branch(std::move(else_b)) {}
 };
 
+struct WhileStmt : Stmt
+{
+    ExprPtr condition;
+    std::vector<StmtPtr> body;
+
+    WhileStmt(ExprPtr cond, std::vector<StmtPtr> b)
+        : condition(std::move(cond)), body(std::move(b)) {}
+};
+
 struct Function
 {
     std::string name;

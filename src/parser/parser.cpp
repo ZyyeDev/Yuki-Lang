@@ -151,64 +151,92 @@ Function Parser::parse_function() {
 StmtPtr Parser::parse_statement() {
     const Token& first = peek();
 
-    if (match(TokenKind::Return))
-    {
+    if (match(TokenKind::Return)){
         if (check(TokenKind::Newline) || check(TokenKind::End) ||
-            check(TokenKind::Else) || check(TokenKind::Eof))
-        {
+            check(TokenKind::Else) || check(TokenKind::Eof)){
             return at(std::make_unique<ReturnStmt>(nullptr), first);
         }
         return at(std::make_unique<ReturnStmt>(parse_expression()), first);
     }
 
-    if (match(TokenKind::If))
-    {
-        ExprPtr condition = parse_expression();
-        statement_end();
+    if (match(TokenKind::If)){
+        return parse_if();
+    }
 
-        std::vector<StmtPtr> then_branch;
-        while (!check(TokenKind::End) && !check(TokenKind::Else) && !check(TokenKind::Eof))
-        {
-            skip_newlines();
-            if (check(TokenKind::End) || check(TokenKind::Else) || check(TokenKind::Eof))
-            {
-                break;
-            }
-            then_branch.push_back(parse_statement());
-            statement_end();
-        }
-
-        std::vector<StmtPtr> else_branch;
-        if (match(TokenKind::Else))
-        {
-            statement_end();
-            while (!check(TokenKind::End) && !check(TokenKind::Eof))
-            {
-                skip_newlines();
-                if (check(TokenKind::End) || check(TokenKind::Eof))
-                {
-                    break;
-                }
-                else_branch.push_back(parse_statement());
-                statement_end();
-            }
-        }
-
-        consume(TokenKind::End, "expected 'end' to close if statement");
-        return at(std::make_unique<IfStmt>(std::move(condition), std::move(then_branch),
-                                           std::move(else_branch)), first);
+    if (match(TokenKind::While)){
+        return parse_while();
     }
 
     if (check(TokenKind::Identifier) &&
         current_ + 1 < tokens_.size() &&
-        tokens_[current_ + 1].kind == TokenKind::Equal)
-    {
+        tokens_[current_ + 1].kind == TokenKind::Equal){
         std::string name = tokens_[current_++].text;
         ++current_;
         return at(std::make_unique<AssignStmt>(name, parse_expression()), first);
     }
 
     return at(std::make_unique<ExprStmt>(parse_expression()), first);
+}
+
+StmtPtr Parser::parse_if() {
+    match(TokenKind::If);
+    const Token& first = previous();
+    ExprPtr condition = parse_expression();
+    statement_end();
+
+    std::vector<StmtPtr> then_branch;
+    while (!check(TokenKind::End) && !check(TokenKind::Else) && !check(TokenKind::Eof))
+    {
+        skip_newlines();
+        if (check(TokenKind::End) || check(TokenKind::Else) || check(TokenKind::Eof))
+        {
+            break;
+        }
+        then_branch.push_back(parse_statement());
+        statement_end();
+    }
+
+    std::vector<StmtPtr> else_branch;
+    if (match(TokenKind::Else))
+    {
+        statement_end();
+        while (!check(TokenKind::End) && !check(TokenKind::Eof))
+        {
+            skip_newlines();
+            if (check(TokenKind::End) || check(TokenKind::Eof))
+            {
+                break;
+            }
+            else_branch.push_back(parse_statement());
+            statement_end();
+        }
+    }
+
+    consume(TokenKind::End, "expected 'end' to close if statement");
+    return at(std::make_unique<IfStmt>(std::move(condition), std::move(then_branch),
+                                       std::move(else_branch)), first);
+}
+
+StmtPtr Parser::parse_while() {
+    match(TokenKind::While);
+    const Token& first = previous();
+    ExprPtr condition = parse_expression();
+    statement_end();
+
+    std::vector<StmtPtr> body;
+    while (!check(TokenKind::End) && !check(TokenKind::Eof))
+    {
+        skip_newlines();
+        if (check(TokenKind::End) || check(TokenKind::Eof))
+        {
+            break;
+        }
+        body.push_back(parse_statement());
+        statement_end();
+    }
+
+    consume(TokenKind::End, "expected 'end' to close while loop");
+    return at(std::make_unique<WhileStmt>(std::move(condition), std::move(body)), first);
 }
 
 ExprPtr Parser::parse_expression() {

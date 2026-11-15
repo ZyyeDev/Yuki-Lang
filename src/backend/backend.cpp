@@ -82,6 +82,23 @@ const ModuleFunction* find_module_func(const std::string& module_name, const std
     return nullptr;
 }
 
+bool is_builtin_struct(const std::string& name)
+{
+    return false;
+}
+
+const StructDef* find_struct(const Program& program, const std::string& name)
+{
+    for (const auto& s : program.structs)
+    {
+        if (s.name == name)
+        {
+            return &s;
+        }
+    }
+    return nullptr;
+}
+
 LLVMBackend::LLVMBackend(const Program& program) : program_(program) {
     for (const auto& function : program_.functions)
     {
@@ -136,6 +153,8 @@ std::string LLVMBackend::generate_ir() {
     out << "@.yuki_fs_mode_w = private unnamed_addr constant [2 x i8] c\"w\\00\"\n";
     out << "@.yuki_fmt_cat = private unnamed_addr constant [5 x i8] c\"%s%s\\00\"\n\n";
 
+    emit_struct_types(out);
+
     for (const auto& function : program_.functions)
     {
         emit_function(out, function);
@@ -155,23 +174,28 @@ std::string LLVMBackend::slot_for(const std::string& name, Type type, Type point
         return it->second;
     }
 
-    std::string llvm_type = llvm_type_name(type, pointee);
+    std::string struct_name = struct_names_[name];
+    std::string llvm_type = llvm_type_name(type, pointee, struct_name);
 
     const std::string slot = "%" + name + ".addr";
     allocas_ << "  " << slot << " = alloca " << llvm_type << "\n";
     if (type == Type::Str || type == Type::Array || type == Type::Ptr)
     {
-        allocas_ << "  store " << llvm_type_name(type, pointee) << " null, " << llvm_ptr_type(type, pointee) << " " << slot << "\n";
+        allocas_ << "  store " << llvm_type_name(type, pointee, struct_name) << " null, " << llvm_ptr_type(type, pointee, struct_name) << " " << slot << "\n";
+    }
+    else if (type == Type::Struct)
+    {
+        allocas_ << "  store " << llvm_type_name(type, pointee, struct_name) << " zeroinitializer, " << llvm_ptr_type(type, pointee, struct_name) << " " << slot << "\n";
     }
     else
     {
-        allocas_ << "  store " << llvm_type << " 0, " << llvm_ptr_type(type, pointee) << " " << slot << "\n";
+        allocas_ << "  store " << llvm_type << " 0, " << llvm_ptr_type(type, pointee, struct_name) << " " << slot << "\n";
     }
     slots_[name] = slot;
     return slot;
 }
 
-std::string LLVMBackend::llvm_type_name(Type type, Type pointee) {
+std::string LLVMBackend::llvm_type_name(Type type, Type pointee, const std::string& struct_name) {
     switch (type)
     {
         case Type::I32: return "i32";
@@ -179,14 +203,15 @@ std::string LLVMBackend::llvm_type_name(Type type, Type pointee) {
         case Type::F64: return "double";
         case Type::Bool: return "i1";
         case Type::Str: return "i8*";
-        case Type::Array: return "i8*";  // array is a pointer to its first element
-        case Type::Ptr: return llvm_type_name(pointee, pointee) + "*";
+        case Type::Array: return "i8*";
+        case Type::Ptr: return llvm_type_name(pointee, pointee, struct_name) + "*";
+        case Type::Struct: return "%" + struct_name;
         case Type::Void: return "void";
     }
     return "i32";
 }
 
-std::string LLVMBackend::llvm_ptr_type(Type type, Type pointee) {
+std::string LLVMBackend::llvm_ptr_type(Type type, Type pointee, const std::string& struct_name) {
     switch (type)
     {
         case Type::I32: return "i32*";
@@ -194,11 +219,30 @@ std::string LLVMBackend::llvm_ptr_type(Type type, Type pointee) {
         case Type::F64: return "double*";
         case Type::Bool: return "i1*";
         case Type::Str: return "i8**";
-        case Type::Array: return "i8**";  // pointer to array pointer
-        case Type::Ptr: return llvm_type_name(pointee, pointee) + "*" + "*";
+        case Type::Array: return "i8**";
+        case Type::Ptr: return llvm_type_name(pointee, pointee, struct_name) + "*" + "*";
+        case Type::Struct: return "%" + struct_name + "*";
         case Type::Void: return "void*";
     }
     return "i32*";
+}
+
+void LLVMBackend::emit_struct_types(std::ostringstream& out) {
+    for (const auto& def : program_.structs)
+    {
+        out << "  %" << def.name << " = type { ";
+        for (std::size_t i = 0; i < def.fields.size(); ++i)
+        {
+            if (i)
+            {
+                out << ", ";
+            }
+            const auto& field = def.fields[i];
+            out << llvm_type_name(field.type, Type::I32, field.struct_name);
+        }
+        out << " }\n";
+    }
+    out << "\n";
 }
 
 std::string LLVMBackend::as_i32(const Value& value) {
@@ -275,6 +319,17 @@ void LLVMBackend::collect_strings_from_stmt(const Stmt& stmt) {
     {
         collect_strings_from_expr(*while_stmt->condition);
         collect_strings_from_block(while_stmt->body);
+    }
+    else if (const auto* for_stmt = dynamic_cast<const ForStmt*>(&stmt))
+    {
+        collect_strings_from_expr(*for_stmt->start);
+        collect_strings_from_expr(*for_stmt->end);
+        collect_strings_from_expr(*for_stmt->step);
+        collect_strings_from_block(for_stmt->body);
+    }
+    else if (const auto* for_in_stmt = dynamic_cast<const ForInStmt*>(&stmt))
+    {
+        collect_strings_from_block(for_in_stmt->body);
     }
 }
 
@@ -409,8 +464,30 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
         const std::string value = emit_expr(*decl->value).ir;
         types_[decl->name] = decl->type;
         pointee_types_[decl->name] = decl->pointee;
+        struct_names_[decl->name] = decl->struct_name;
         const std::string slot = slot_for(decl->name, decl->type, decl->pointee);
-        body_ << "  store " << llvm_type_name(decl->type, decl->pointee) << " " << value << ", " << llvm_ptr_type(decl->type, decl->pointee) << " " << slot << "\n";
+        if (decl->type == Type::Struct)
+        {
+            const StructDef* def = find_struct(program_, decl->struct_name);
+            if (def)
+            {
+                for (std::size_t i = 0; i < def->fields.size(); ++i)
+                {
+                    const std::string index = std::to_string(i);
+                    const std::string src_ptr = next_temp();
+                    const std::string dst_ptr = next_temp();
+                    body_ << "  " << src_ptr << " = getelementptr %" << decl->struct_name << ", %" << decl->struct_name << "* " << value << ", i32 0, i32 " << index << "\n";
+                    body_ << "  " << dst_ptr << " = getelementptr %" << decl->struct_name << ", %" << decl->struct_name << "* " << slot << ", i32 0, i32 " << index << "\n";
+                    const std::string loaded = next_temp();
+                    body_ << "  " << loaded << " = load " << llvm_type_name(def->fields[i].type, Type::I32, def->fields[i].struct_name) << ", " << llvm_ptr_type(def->fields[i].type, Type::I32, def->fields[i].struct_name) << " " << src_ptr << "\n";
+                    body_ << "  store " << llvm_type_name(def->fields[i].type, Type::I32, def->fields[i].struct_name) << " " << loaded << ", " << llvm_ptr_type(def->fields[i].type, Type::I32, def->fields[i].struct_name) << " " << dst_ptr << "\n";
+                }
+            }
+        }
+        else
+        {
+            body_ << "  store " << llvm_type_name(decl->type, decl->pointee, decl->struct_name) << " " << value << ", " << llvm_ptr_type(decl->type, decl->pointee, decl->struct_name) << " " << slot << "\n";
+        }
         if (decl->is_const)
         {
             consts_.insert(decl->name);
@@ -420,10 +497,15 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
 
     if (const auto* arr_decl = dynamic_cast<const ArrayDeclStmt*>(&statement))
     {
-        types_[arr_decl->name] = Type::I32;
+        types_[arr_decl->name] = Type::Array;
         pointee_types_[arr_decl->name] = Type::I32;
-        const std::string slot = slot_for(arr_decl->name, Type::I32, Type::I32);
-        body_ << "  store i32 " << arr_decl->size << ", i32* " << slot << "\n";
+        array_lengths_[arr_decl->name] = arr_decl->size;
+        const std::string slot = slot_for(arr_decl->name, Type::Array, Type::I32);
+        const std::string size_str = std::to_string(arr_decl->size);
+        body_ << "  %" << arr_decl->name << ".data = alloca [" << size_str << " x i32]\n";
+        const std::string arr_ptr = next_temp();
+        body_ << "  " << arr_ptr << " = bitcast [" << size_str << " x i32]* %" << arr_decl->name << ".data to i8*\n";
+        body_ << "  store i8* " << arr_ptr << ", i8** " << slot << "\n";
         if (arr_decl->is_const)
         {
             consts_.insert(arr_decl->name);
@@ -464,13 +546,47 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
 
     if (const auto* deref_assign = dynamic_cast<const DerefAssignStmt*>(&statement))
     {
+        const std::string value = emit_expr(*deref_assign->value).ir;
+        if (const auto* name = dynamic_cast<const NameExpr*>(deref_assign->pointer.get()))
+        {
+            auto slot_it = slots_.find(name->name);
+            if (slot_it != slots_.end() && types_[name->name] == Type::Struct)
+            {
+                const StructDef* def = find_struct(program_, struct_names_[name->name]);
+                if (!def)
+                {
+                    throw CompileError("unknown struct '" + struct_names_[name->name] + "'",
+                                       deref_assign->line, deref_assign->column);
+                }
+                std::size_t field_index = 0;
+                bool found = false;
+                for (std::size_t i = 0; i < def->fields.size(); ++i)
+                {
+                    if (def->fields[i].name == deref_assign->member)
+                    {
+                        field_index = i;
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found)
+                {
+                    throw CompileError("unknown field '" + deref_assign->member + "' in struct '" + struct_names_[name->name] + "'",
+                                       deref_assign->line, deref_assign->column);
+                }
+                const std::string field_ptr = next_temp();
+                const auto& field = def->fields[field_index];
+                body_ << "  " << field_ptr << " = getelementptr %" << struct_names_[name->name] << ", %" << struct_names_[name->name] << "* " << slot_it->second << ", i32 0, i32 " << field_index << "\n";
+                body_ << "  store " << llvm_type_name(field.type, Type::I32, field.struct_name) << " " << value << ", " << llvm_ptr_type(field.type, Type::I32, field.struct_name) << " " << field_ptr << "\n";
+                return false;
+            }
+        }
         Value ptr_value = emit_expr(*deref_assign->pointer);
         if (ptr_value.type != Type::Ptr)
         {
             throw CompileError("cannot assign through non-pointer", deref_assign->line, deref_assign->column);
         }
         Type pointee = ptr_value.pointee;
-        const std::string value = emit_expr(*deref_assign->value).ir;
         body_ << "  store " << llvm_type_name(pointee, pointee) << " " << value
               << ", " << llvm_ptr_type(pointee, pointee) << " " << ptr_value.ir << "\n";
         return false;
@@ -553,9 +669,9 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
 
     if (const auto* while_stmt = dynamic_cast<const WhileStmt*>(&statement))
     {
-        const std::string loop_label = "loop_" + std::to_string(temp_++);
-        const std::string body_label = "body_" + std::to_string(temp_++);
-        const std::string end_label = "end_" + std::to_string(temp_++);
+        const std::string loop_label = while_stmt->loop_label;
+        const std::string body_label = while_stmt->body_label;
+        const std::string end_label = while_stmt->end_label;
 
         body_ << "  br label %" << loop_label << "\n";
 
@@ -571,6 +687,144 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
         }
 
         body_ << end_label << ":\n";
+        return false;
+    }
+
+    if (const auto* for_stmt = dynamic_cast<const ForStmt*>(&statement))
+    {
+        const std::string loop_label = for_stmt->loop_label;
+        const std::string body_label = for_stmt->body_label;
+        const std::string end_label = for_stmt->end_label;
+        const std::string inc_label = for_stmt->inc_label;
+
+        const std::string start_val = emit_expr(*for_stmt->start).ir;
+        const std::string end_val = emit_expr(*for_stmt->end).ir;
+        const std::string step_val = emit_expr(*for_stmt->step).ir;
+
+        // init loop variable
+        const std::string slot = slot_for(for_stmt->var, Type::I32, Type::I32);
+        types_[for_stmt->var] = Type::I32;
+        pointee_types_[for_stmt->var] = Type::I32;
+        body_ << "  store i32 " << start_val << ", i32* " << slot << "\n";
+        body_ << "  br label %" << loop_label << "\n";
+
+        body_ << loop_label << ":\n";
+        const std::string var_val = next_temp();
+        body_ << "  " << var_val << " = load i32, i32* " << slot << "\n";
+        const std::string cond = next_temp();
+        body_ << "  " << cond << " = icmp sle i32 " << var_val << ", " << end_val << "\n";
+        body_ << "  br i1 " << cond << ", label %" << body_label << ", label %" << end_label << "\n";
+
+        body_ << body_label << ":\n";
+        const bool body_returns = emit_block(for_stmt->body);
+        if (!body_returns)
+        {
+            body_ << "  br label %" << inc_label << "\n";
+        }
+
+        body_ << inc_label << ":\n";
+        const std::string next_val = next_temp();
+        body_ << "  " << next_val << " = add i32 " << var_val << ", " << step_val << "\n";
+        body_ << "  store i32 " << next_val << ", i32* " << slot << "\n";
+        body_ << "  br label %" << loop_label << "\n";
+
+        body_ << end_label << ":\n";
+        return false;
+    }
+
+    if (const auto* for_in_stmt = dynamic_cast<const ForInStmt*>(&statement))
+    {
+        const std::string loop_label = for_in_stmt->loop_label;
+        const std::string body_label = for_in_stmt->body_label;
+        const std::string end_label = for_in_stmt->end_label;
+        const std::string inc_label = for_in_stmt->inc_label;
+
+        auto len_it = array_lengths_.find(for_in_stmt->array_name);
+        if (len_it == array_lengths_.end())
+        {
+            throw CompileError("cannot iterate over non-array '" + for_in_stmt->array_name + "'",
+                               for_in_stmt->line, for_in_stmt->column);
+        }
+        const int32_t len = len_it->second;
+
+        const std::string slot = slot_for(for_in_stmt->array_name, Type::Array, Type::I32);
+        const std::string ptr_slot = next_temp();
+        body_ << "  " << ptr_slot << " = load i8*, i8** " << slot << "\n";
+        const std::string arr_ptr = next_temp();
+        body_ << "  " << arr_ptr << " = bitcast i8* " << ptr_slot << " to i32*\n";
+
+        // loop counter slot
+        std::string index_slot;
+        bool binds_index = !for_in_stmt->index_var.empty();
+        if (binds_index)
+        {
+            index_slot = slot_for(for_in_stmt->var, Type::I32, Type::I32);
+            types_[for_in_stmt->var] = Type::I32;
+            pointee_types_[for_in_stmt->var] = Type::I32;
+        }
+        else
+        {
+            index_slot = "%" + for_in_stmt->array_name + ".idx";
+            allocas_ << "  " << index_slot << " = alloca i32\n";
+        }
+        body_ << "  store i32 0, i32* " << index_slot << "\n";
+        body_ << "  br label %" << loop_label << "\n";
+
+        body_ << loop_label << ":\n";
+        const std::string i_val = next_temp();
+        body_ << "  " << i_val << " = load i32, i32* " << index_slot << "\n";
+        const std::string cond = next_temp();
+        body_ << "  " << cond << " = icmp slt i32 " << i_val << ", " << len << "\n";
+        body_ << "  br i1 " << cond << ", label %" << body_label << ", label %" << end_label << "\n";
+
+        body_ << body_label << ":\n";
+        const std::string elem_ptr = next_temp();
+        body_ << "  " << elem_ptr << " = getelementptr i32, i32* " << arr_ptr << ", i32 " << i_val << "\n";
+        const std::string elem_val = next_temp();
+        body_ << "  " << elem_val << " = load i32, i32* " << elem_ptr << "\n";
+
+        if (binds_index)
+        {
+            // for i, v in arr: i gets index (already in index_slot), v gets element
+            const std::string elem_slot = slot_for(for_in_stmt->index_var, Type::I32, Type::I32);
+            types_[for_in_stmt->index_var] = Type::I32;
+            pointee_types_[for_in_stmt->index_var] = Type::I32;
+            body_ << "  store i32 " << elem_val << ", i32* " << elem_slot << "\n";
+        }
+        else
+        {
+            // for v in arr: v gets element
+            const std::string elem_slot = slot_for(for_in_stmt->var, Type::I32, Type::I32);
+            types_[for_in_stmt->var] = Type::I32;
+            pointee_types_[for_in_stmt->var] = Type::I32;
+            body_ << "  store i32 " << elem_val << ", i32* " << elem_slot << "\n";
+        }
+
+        const bool body_returns = emit_block(for_in_stmt->body);
+        if (!body_returns)
+        {
+            body_ << "  br label %" << inc_label << "\n";
+        }
+
+        body_ << inc_label << ":\n";
+        const std::string next_i = next_temp();
+        body_ << "  " << next_i << " = add i32 " << i_val << ", 1\n";
+        body_ << "  store i32 " << next_i << ", i32* " << index_slot << "\n";
+        body_ << "  br label %" << loop_label << "\n";
+
+        body_ << end_label << ":\n";
+        return false;
+    }
+
+    if (const auto* break_stmt = dynamic_cast<const BreakStmt*>(&statement))
+    {
+        body_ << "  br label %" << break_stmt->break_label << "\n";
+        return false;
+    }
+
+    if (const auto* continue_stmt = dynamic_cast<const ContinueStmt*>(&statement))
+    {
+        body_ << "  br label %" << continue_stmt->continue_label << "\n";
         return false;
     }
 
@@ -646,6 +900,11 @@ Value LLVMBackend::emit_expr(const Expr& expr) {
         return {boolean->value ? "true" : "false", true, Type::Bool};
     }
 
+    if (const auto* null = dynamic_cast<const NullExpr*>(&expr))
+    {
+        return {"null", false, Type::Ptr};
+    }
+
     if (const auto* str = dynamic_cast<const StringExpr*>(&expr))
     {
         std::string global_name;
@@ -702,6 +961,93 @@ if (global_name.empty())
         return {result, false, Type::Array};
     }
 
+    if (const auto* struct_lit = dynamic_cast<const StructLiteralExpr*>(&expr))
+    {
+        const StructDef* def = find_struct(program_, struct_lit->struct_name);
+        if (!def)
+        {
+            throw CompileError("unknown struct '" + struct_lit->struct_name + "'",
+                               struct_lit->line, struct_lit->column);
+        }
+        if (struct_lit->fields.size() != def->fields.size())
+        {
+            throw CompileError("struct literal field count mismatch",
+                               struct_lit->line, struct_lit->column);
+        }
+        const std::string result = next_temp();
+        std::string struct_type_str = "%" + struct_lit->struct_name;
+        body_ << "  " << result << " = alloca " << struct_type_str << "\n";
+        for (std::size_t i = 0; i < def->fields.size(); ++i)
+        {
+            const std::string index = std::to_string(i);
+            const std::string field_ptr = next_temp();
+            body_ << "  " << field_ptr << " = getelementptr " << struct_type_str << ", " << struct_type_str << "* " << result << ", i32 0, i32 " << index << "\n";
+            const std::string value = emit_expr(*struct_lit->fields[i]).ir;
+            body_ << "  store " << llvm_type_name(def->fields[i].type, Type::I32, def->fields[i].struct_name) << " " << value << ", " << llvm_ptr_type(def->fields[i].type, Type::I32, def->fields[i].struct_name) << " " << field_ptr << "\n";
+        }
+        return {result, false, Type::Struct, Type::I32, struct_lit->struct_name};
+    }
+
+    if (const auto* struct_access = dynamic_cast<const StructAccessExpr*>(&expr))
+    {
+        std::string obj_ptr_ir;
+        std::string obj_struct_name;
+        if (const auto* obj_name = dynamic_cast<const NameExpr*>(struct_access->object.get()))
+        {
+            auto slot_it = slots_.find(obj_name->name);
+            if (slot_it == slots_.end())
+            {
+                throw CompileError("unknown variable '" + obj_name->name + "'",
+                                   struct_access->line, struct_access->column);
+            }
+            if (types_[obj_name->name] != Type::Struct)
+            {
+                throw CompileError("cannot access field of non-struct", struct_access->line, struct_access->column);
+            }
+            obj_ptr_ir = slot_it->second;
+            obj_struct_name = struct_names_[obj_name->name];
+        }
+        else
+        {
+            Value obj_value = emit_expr(*struct_access->object);
+            if (obj_value.type != Type::Struct)
+            {
+                throw CompileError("cannot access field of non-struct", struct_access->line, struct_access->column);
+            }
+            obj_ptr_ir = obj_value.ir;
+            obj_struct_name = obj_value.struct_name;
+        }
+
+        const StructDef* def = find_struct(program_, obj_struct_name);
+        if (!def)
+        {
+            throw CompileError("unknown struct '" + obj_struct_name + "'",
+                               struct_access->line, struct_access->column);
+        }
+        std::size_t field_index = 0;
+        bool found = false;
+        for (std::size_t i = 0; i < def->fields.size(); ++i)
+        {
+            if (def->fields[i].name == struct_access->field)
+            {
+                field_index = i;
+                found = true;
+                break;
+            }
+        }
+        if (!found)
+        {
+            throw CompileError("unknown field '" + struct_access->field + "' in struct '" + obj_struct_name + "'",
+                               struct_access->line, struct_access->column);
+        }
+        const std::string field_ptr = next_temp();
+        const auto& field = def->fields[field_index];
+        body_ << "  " << field_ptr << " = getelementptr %" << obj_struct_name << ", %" << obj_struct_name << "* " << obj_ptr_ir << ", i32 0, i32 " << field_index << "\n";
+        const std::string result = next_temp();
+        body_ << "  " << result << " = load " << llvm_type_name(field.type, Type::I32, field.struct_name) << ", " << llvm_ptr_type(field.type, Type::I32, field.struct_name) << " " << field_ptr << "\n";
+        return {result, false, field.type, Type::I32, field.struct_name};
+    }
+
     if (const auto* name = dynamic_cast<const NameExpr*>(&expr))
     {
         auto it = slots_.find(name->name);
@@ -712,14 +1058,30 @@ if (global_name.empty())
         }
         Type var_type = types_[name->name];
         Type var_pointee = pointee_types_[name->name];
+        std::string var_struct_name = struct_names_[name->name];
         const std::string result = next_temp();
-        body_ << "  " << result << " = load " << llvm_type_name(var_type, var_pointee) << ", " << llvm_ptr_type(var_type, var_pointee) << " " << it->second << "\n";
-        return {result, var_type == Type::Bool, var_type};
+        body_ << "  " << result << " = load " << llvm_type_name(var_type, var_pointee, var_struct_name) << ", " << llvm_ptr_type(var_type, var_pointee, var_struct_name) << " " << it->second << "\n";
+        return {result, var_type == Type::Bool, var_type, Type::I32, var_struct_name};
     }
 
 if (const auto* array_access = dynamic_cast<const ArrayAccessExpr*>(&expr))
     {
         const std::string index = emit_expr(*array_access->index).ir;
+        Type var_type = types_[array_access->name];
+        std::string var_struct_name = struct_names_[array_access->name];
+        if (var_type == Type::Str)
+        {
+            const std::string slot = slot_for(array_access->name, Type::Str, Type::I32);
+            const std::string ptr_slot = next_temp();
+            body_ << "  " << ptr_slot << " = load i8*, i8** " << slot << "\n";
+            const std::string ptr = next_temp();
+            body_ << "  " << ptr << " = getelementptr i8, i8* " << ptr_slot << ", i32 " << index << "\n";
+            const std::string result = next_temp();
+            body_ << "  " << result << " = load i8, i8* " << ptr << "\n";
+            const std::string result_i32 = next_temp();
+            body_ << "  " << result_i32 << " = zext i8 " << result << " to i32\n";
+            return {result_i32, false, Type::I32};
+        }
         const std::string slot = slot_for(array_access->name, Type::Array, Type::I32);
         const std::string ptr_slot = next_temp();
         body_ << "  " << ptr_slot << " = load i8*, i8** " << slot << "\n";
@@ -831,8 +1193,9 @@ if (binary->op == BinOp::Concat)
         }
 
         const std::string result = next_temp();
+        const std::string cmp_type = (binary->left->type == Type::Ptr || binary->right->type == Type::Ptr) ? "i8*" : "i32";
         body_ << "  " << result << " = " << instruction
-              << " i32 " << left << ", " << right << "\n";
+              << " " << cmp_type << " " << left << ", " << right << "\n";
         return {result, is_comparison, is_comparison ? Type::Bool : Type::I32};
     }
 

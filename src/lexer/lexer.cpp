@@ -196,6 +196,8 @@ std::vector<Token> Lexer::scan()
             case '&': kind = TokenKind::Ampersand; break;
             case '|': kind = TokenKind::Pipe; break;
             case '!': kind = TokenKind::Bang; break;
+            case '{': kind = TokenKind::LeftBrace; break;
+            case '}': kind = TokenKind::RightBrace; break;
             default:
                 throw CompileError(std::string("unexpected character '") + c + "'",
                                    line_, column_);
@@ -325,6 +327,42 @@ Token Lexer::identifier() {
     else if (text == "ptr")
     {
         kind = TokenKind::Ptr;
+    }
+    else if (text == "struct")
+    {
+        kind = TokenKind::Struct;
+    }
+    else if (text == "for")
+    {
+        kind = TokenKind::For;
+    }
+    else if (text == "do")
+    {
+        kind = TokenKind::Do;
+    }
+    else if (text == "null")
+    {
+        kind = TokenKind::Null;
+    }
+    else if (text == "in")
+    {
+        kind = TokenKind::In;
+    }
+    else if (text == "break")
+    {
+        kind = TokenKind::Break;
+    }
+    else if (text == "continue")
+    {
+        kind = TokenKind::Continue;
+    }
+    else if (text == "break")
+    {
+        kind = TokenKind::Break;
+    }
+    else if (text == "continue")
+    {
+        kind = TokenKind::Continue;
     }
 
     return {kind, text, line, column};

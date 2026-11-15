@@ -21,6 +21,10 @@ public:
 private:
     std::vector<Token> tokens_;
     std::size_t current_ = 0;
+    Program program_;
+    int temp_ = 0;
+    std::string break_label_;
+    std::string continue_label_;
 
     const Token& peek() const;
     const Token& previous() const;
@@ -50,6 +54,8 @@ private:
 
     StmtPtr parse_if();
     StmtPtr parse_while();
+    StmtPtr parse_for();
+    StmtPtr parse_for_in();
     StmtPtr parse_decl();
     StmtPtr parse_array_decl();
     ExprPtr parse_array_access();
@@ -57,8 +63,11 @@ private:
     ExprPtr parse_range();
     ExprPtr parse_address();
     ExprPtr parse_deref(ExprPtr base);
+    ExprPtr parse_struct_access(ExprPtr base);
+    ExprPtr parse_struct_literal(std::string struct_name);
     StmtPtr parse_deref_assign();
-    Type parse_type(Type& out_pointee);
+    StructDef parse_struct_def();
+    Type parse_type(Type& out_pointee, std::string& out_struct_name);
 };
 
 }

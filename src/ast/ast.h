@@ -10,7 +10,7 @@ namespace yuki
 {
 enum class Type
 {
-    I32, I64, F64, Bool, Str, Void, Array, Ptr
+    I32, I64, F64, Bool, Str, Void, Array, Ptr, Struct
 };
 
 enum class BinOp
@@ -133,6 +133,29 @@ struct ArrayAccessExpr : Expr
         : name(std::move(n)), index(std::move(i)) { type = Type::I32; }
 };
 
+struct StructLiteralExpr : Expr
+{
+    std::string struct_name;
+    std::vector<ExprPtr> fields;
+
+    StructLiteralExpr(std::string n, std::vector<ExprPtr> f)
+        : struct_name(std::move(n)), fields(std::move(f)) { type = Type::Struct; }
+};
+
+struct StructAccessExpr : Expr
+{
+    ExprPtr object;
+    std::string field;
+
+    StructAccessExpr(ExprPtr o, std::string f)
+        : object(std::move(o)), field(std::move(f)) {}
+};
+
+struct NullExpr : Expr
+{
+    explicit NullExpr() { type = Type::Ptr; }
+};
+
 struct RangeExpr : Expr
 {
     ExprPtr start;
@@ -196,9 +219,67 @@ struct WhileStmt : Stmt
 {
     ExprPtr condition;
     std::vector<StmtPtr> body;
+    std::string loop_label;
+    std::string body_label;
+    std::string end_label;
 
-    WhileStmt(ExprPtr cond, std::vector<StmtPtr> b)
-        : condition(std::move(cond)), body(std::move(b)) {}
+    WhileStmt(ExprPtr cond, std::vector<StmtPtr> b, std::string l, std::string bl, std::string el)
+        : condition(std::move(cond)), body(std::move(b)), loop_label(std::move(l)),
+          body_label(std::move(bl)), end_label(std::move(el)) {}
+};
+
+struct ForStmt : Stmt
+{
+    std::string var;
+    ExprPtr start;
+    ExprPtr end;
+    ExprPtr step;
+    std::vector<StmtPtr> body;
+    std::string loop_label;
+    std::string body_label;
+    std::string end_label;
+    std::string inc_label;
+
+    ForStmt(std::string v, ExprPtr s, ExprPtr e, ExprPtr st, std::vector<StmtPtr> b,
+            std::string l, std::string bl, std::string el, std::string il)
+        : var(std::move(v)), start(std::move(s)), end(std::move(e)), step(std::move(st)),
+          body(std::move(b)), loop_label(std::move(l)), body_label(std::move(bl)),
+          end_label(std::move(el)), inc_label(std::move(il)) {}
+};
+
+struct BreakStmt : Stmt
+{
+    std::string break_label;
+    std::string continue_label;
+
+    BreakStmt(std::string b, std::string c)
+        : break_label(std::move(b)), continue_label(std::move(c)) {}
+};
+
+struct ContinueStmt : Stmt
+{
+    std::string continue_label;
+
+    explicit ContinueStmt(std::string c)
+        : continue_label(std::move(c)) {}
+};
+
+struct ForInStmt : Stmt
+{
+    std::string var;
+    std::string index_var;
+    std::string array_name;
+    std::vector<StmtPtr> body;
+    std::string loop_label;
+    std::string body_label;
+    std::string end_label;
+    std::string inc_label;
+
+    ForInStmt(std::string v, std::string iv, std::string a, std::vector<StmtPtr> b,
+              std::string l, std::string bl, std::string el, std::string il)
+        : var(std::move(v)), index_var(std::move(iv)), array_name(std::move(a)),
+          body(std::move(b)), loop_label(std::move(l)), body_label(std::move(bl)),
+          end_label(std::move(el)), inc_label(std::move(il)) {}
 };
 
 struct DeclStmt : Stmt
@@ -206,11 +287,12 @@ struct DeclStmt : Stmt
     std::string name;
     Type type;
     Type pointee = Type::I32;
+    std::string struct_name;
     ExprPtr value;
     bool is_const;
 
-    DeclStmt(std::string n, Type t, Type p, ExprPtr v, bool c)
-        : name(std::move(n)), type(t), pointee(p), value(std::move(v)), is_const(c) {}
+    DeclStmt(std::string n, Type t, Type p, std::string s, ExprPtr v, bool c)
+        : name(std::move(n)), type(t), pointee(p), struct_name(std::move(s)), value(std::move(v)), is_const(c) {}
 };
 
 struct ArrayDeclStmt : Stmt
@@ -241,16 +323,43 @@ struct Function
         std::string name;
         Type type;
         Type pointee = Type::I32;
+        std::string struct_name;
     };
     std::vector<Parameter> parameters;
     Type return_type = Type::Void;
     std::vector<StmtPtr> body;
     int line = 1;
+
+    Function() = default;
+    Function(const Function&) = delete;
+    Function& operator=(const Function&) = delete;
+    Function(Function&&) = default;
+    Function& operator=(Function&&) = default;
+};
+
+struct StructField
+{
+    std::string name;
+    Type type;
+    std::string struct_name;
+};
+
+struct StructDef
+{
+    std::string name;
+    std::vector<StructField> fields;
 };
 
 struct Program
 {
     std::vector<Function> functions;
+    std::vector<StructDef> structs;
+
+    Program() = default;
+    Program(const Program&) = delete;
+    Program& operator=(const Program&) = delete;
+    Program(Program&&) = default;
+    Program& operator=(Program&&) = default;
 };
 
 struct ModuleFunction
@@ -270,6 +379,9 @@ struct Module
 bool is_builtin_module(const std::string& name);
 const Module* find_module(const std::string& name);
 const ModuleFunction* find_module_func(const std::string& module_name, const std::string& func_name);
+
+bool is_builtin_struct(const std::string& name);
+const StructDef* find_struct(const Program& program, const std::string& name);
 
 }
 

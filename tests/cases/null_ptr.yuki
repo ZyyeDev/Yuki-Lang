@@ -1,0 +1,7 @@
+function main() -> i32
+    var p: ptr i32 = null
+    if p == null
+        print(1)
+    end
+    return 0
+end

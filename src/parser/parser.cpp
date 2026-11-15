@@ -24,21 +24,35 @@ std::unique_ptr<T> at(std::unique_ptr<T> node, const Token& token)
 Parser::Parser(std::vector<Token> tokens) : tokens_(std::move(tokens)) {}
 
 Program Parser::parse() {
-    Program program;
+    program_.functions.clear();
+    program_.structs.clear();
     skip_newlines();
 
     while (!check(TokenKind::Eof))
     {
-        program.functions.push_back(parse_function());
+        if (check(TokenKind::Struct))
+        {
+            program_.structs.push_back(parse_struct_def());
+        }
+        else
+        {
+            break;
+        }
         skip_newlines();
     }
 
-    if (program.functions.empty())
+    while (!check(TokenKind::Eof))
+    {
+        program_.functions.push_back(parse_function());
+        skip_newlines();
+    }
+
+    if (program_.functions.empty())
     {
         fail(peek(), "expected at least one function");
     }
 
-    return program;
+    return std::move(program_);
 }
 
 const Token& Parser::peek() const {
@@ -108,8 +122,9 @@ Function Parser::parse_function() {
             const std::string& param_name = consume(TokenKind::Identifier, "expected parameter name").text;
             consume(TokenKind::Colon, "expected ':' after parameter name");
             Type param_pointee = Type::I32;
-            Type param_type = parse_type(param_pointee);
-            function.parameters.push_back(Function::Parameter{param_name, param_type, param_pointee});
+            std::string param_struct_name;
+            Type param_type = parse_type(param_pointee, param_struct_name);
+            function.parameters.push_back(Function::Parameter{param_name, param_type, param_pointee, param_struct_name});
         } while (match(TokenKind::Comma));
     }
 
@@ -119,7 +134,8 @@ Function Parser::parse_function() {
     if (has_return_type)
     {
         Type return_pointee = Type::I32;
-        function.return_type = parse_type(return_pointee);
+        std::string return_struct_name;
+        function.return_type = parse_type(return_pointee, return_struct_name);
         if (function.return_type == Type::Ptr)
         {
             fail(peek(), "pointer return types are not supported yet");
@@ -176,6 +192,38 @@ StmtPtr Parser::parse_statement() {
 
     if (match(TokenKind::While)){
         return parse_while();
+    }
+
+    if (match(TokenKind::For)){
+        // Look ahead: for-in has 'identifier(s) in ...', numeric for has 'identifier = ...'
+        bool is_for_in = false;
+        if (check(TokenKind::Identifier))
+        {
+            std::size_t probe = current_;
+            while (probe < tokens_.size() &&
+                   tokens_[probe].kind != TokenKind::Equal &&
+                   tokens_[probe].kind != TokenKind::In)
+            {
+                probe++;
+            }
+            if (probe < tokens_.size() && tokens_[probe].kind == TokenKind::In)
+            {
+                is_for_in = true;
+            }
+        }
+        if (is_for_in)
+        {
+            return parse_for_in();
+        }
+        return parse_for();
+    }
+
+    if (match(TokenKind::Break)){
+        return at(std::make_unique<BreakStmt>(break_label_, continue_label_), previous());
+    }
+
+    if (match(TokenKind::Continue)){
+        return at(std::make_unique<ContinueStmt>(continue_label_), previous());
     }
 
     if (check(TokenKind::Var) || check(TokenKind::Const)){
@@ -261,6 +309,15 @@ StmtPtr Parser::parse_while() {
     ExprPtr condition = parse_expression();
     statement_end();
 
+    const std::string loop_label = "loop_" + std::to_string(temp_++);
+    const std::string body_label = "body_" + std::to_string(temp_++);
+    const std::string end_label = "end_" + std::to_string(temp_++);
+
+    const std::string old_break = break_label_;
+    const std::string old_continue = continue_label_;
+    break_label_ = end_label;
+    continue_label_ = loop_label;
+
     std::vector<StmtPtr> body;
     while (!check(TokenKind::End) && !check(TokenKind::Eof))
     {
@@ -273,8 +330,102 @@ StmtPtr Parser::parse_while() {
         statement_end();
     }
 
+    break_label_ = old_break;
+    continue_label_ = old_continue;
+
     consume(TokenKind::End, "expected 'end' to close while loop");
-    return at(std::make_unique<WhileStmt>(std::move(condition), std::move(body)), first);
+    return at(std::make_unique<WhileStmt>(std::move(condition), std::move(body),
+                                          loop_label, body_label, end_label), first);
+}
+
+StmtPtr Parser::parse_for() {
+    const Token& first = previous();
+    std::string var = consume(TokenKind::Identifier, "expected loop variable name").text;
+    consume(TokenKind::Equal, "expected '=' after loop variable");
+    ExprPtr start = parse_expression();
+    consume(TokenKind::Comma, "expected ',' after loop start");
+    ExprPtr end = parse_expression();
+    ExprPtr step = at(std::make_unique<IntExpr>(1), first);
+    if (match(TokenKind::Comma))
+    {
+        step = parse_expression();
+    }
+    consume(TokenKind::Do, "expected 'do' after loop end");
+    statement_end();
+
+    const std::string loop_label = "loop_" + std::to_string(temp_++);
+    const std::string body_label = "body_" + std::to_string(temp_++);
+    const std::string end_label = "end_" + std::to_string(temp_++);
+    const std::string inc_label = "inc_" + std::to_string(temp_++);
+
+    const std::string old_break = break_label_;
+    const std::string old_continue = continue_label_;
+    break_label_ = end_label;
+    continue_label_ = inc_label;
+
+    std::vector<StmtPtr> body;
+    while (!check(TokenKind::End) && !check(TokenKind::Eof))
+    {
+        skip_newlines();
+        if (check(TokenKind::End) || check(TokenKind::Eof))
+        {
+            break;
+        }
+        body.push_back(parse_statement());
+        statement_end();
+    }
+
+    break_label_ = old_break;
+    continue_label_ = old_continue;
+
+    consume(TokenKind::End, "expected 'end' to close for loop");
+    return at(std::make_unique<ForStmt>(std::move(var), std::move(start), std::move(end),
+                                        std::move(step), std::move(body), loop_label, body_label,
+                                        end_label, inc_label), first);
+}
+
+StmtPtr Parser::parse_for_in() {
+    const Token& first = previous();
+    std::string var = consume(TokenKind::Identifier, "expected variable name").text;
+    std::string index_var;
+    if (match(TokenKind::Comma))
+    {
+        index_var = consume(TokenKind::Identifier, "expected variable name").text;
+    }
+    consume(TokenKind::In, "expected 'in' after loop variable(s)");
+    std::string array_name = consume(TokenKind::Identifier, "expected array name").text;
+    consume(TokenKind::Do, "expected 'do' after array name");
+    statement_end();
+
+    const std::string loop_label = "loop_" + std::to_string(temp_++);
+    const std::string body_label = "body_" + std::to_string(temp_++);
+    const std::string end_label = "end_" + std::to_string(temp_++);
+    const std::string inc_label = "inc_" + std::to_string(temp_++);
+
+    const std::string old_break = break_label_;
+    const std::string old_continue = continue_label_;
+    break_label_ = end_label;
+    continue_label_ = inc_label;
+
+    std::vector<StmtPtr> body;
+    while (!check(TokenKind::End) && !check(TokenKind::Eof))
+    {
+        skip_newlines();
+        if (check(TokenKind::End) || check(TokenKind::Eof))
+        {
+            break;
+        }
+        body.push_back(parse_statement());
+        statement_end();
+    }
+
+    break_label_ = old_break;
+    continue_label_ = old_continue;
+
+    consume(TokenKind::End, "expected 'end' to close for loop");
+    return at(std::make_unique<ForInStmt>(std::move(var), std::move(index_var),
+                                          std::move(array_name), std::move(body),
+                                          loop_label, body_label, end_label, inc_label), first);
 }
 
 StmtPtr Parser::parse_decl() {
@@ -284,19 +435,24 @@ StmtPtr Parser::parse_decl() {
     std::string name = consume(TokenKind::Identifier, "expected variable name").text;
     Type type = Type::I32;
     Type pointee = Type::I32;
+    std::string struct_name;
     bool has_type = false;
     if (match(TokenKind::Colon))
     {
         has_type = true;
-        type = parse_type(pointee);
+        type = parse_type(pointee, struct_name);
     }
     consume(TokenKind::Equal, "expected '=' after variable name");
     ExprPtr value = parse_expression();
     if (!has_type)
     {
         type = value->type;
+        if (type == Type::Struct)
+        {
+            struct_name = dynamic_cast<const StructLiteralExpr*>(value.get())->struct_name;
+        }
     }
-    return at(std::make_unique<DeclStmt>(name, type, pointee, std::move(value), is_const), first);
+    return at(std::make_unique<DeclStmt>(name, type, pointee, struct_name, std::move(value), is_const), first);
 }
 
 StmtPtr Parser::parse_array_decl() {
@@ -527,6 +683,11 @@ ExprPtr Parser::parse_primary() {
         return at(std::make_unique<BoolExpr>(false), token);
     }
 
+    if (match(TokenKind::Null))
+    {
+        return at(std::make_unique<NullExpr>(), token);
+    }
+
     if (match(TokenKind::LeftBracket))
     {
         return parse_array_literal();
@@ -566,6 +727,11 @@ ExprPtr Parser::parse_primary() {
             return at(std::move(call), token);
         }
 
+    if (check(TokenKind::LeftBrace) && find_struct(program_, name))
+    {
+        return parse_struct_literal(name);
+    }
+
         if (check(TokenKind::LeftBracket))
         {
             consume(TokenKind::LeftBracket, "expected '['");
@@ -579,7 +745,7 @@ ExprPtr Parser::parse_primary() {
             ExprPtr expr = at(std::make_unique<NameExpr>(name), token);
             while (check(TokenKind::Dot))
             {
-                expr = parse_deref(std::move(expr));
+                expr = parse_struct_access(std::move(expr));
             }
             return expr;
         }
@@ -619,9 +785,10 @@ ExprPtr Parser::parse_array_literal() {
     return at(std::make_unique<ArrayLiteralExpr>(std::move(elements)), peek());
 }
 
-Type Parser::parse_type(Type& out_pointee) {
+Type Parser::parse_type(Type& out_pointee, std::string& out_struct_name) {
     Type type = Type::I32;
     out_pointee = Type::I32;
+    out_struct_name = "";
 
     if (match(TokenKind::Ptr))
     {
@@ -631,6 +798,11 @@ Type Parser::parse_type(Type& out_pointee) {
         else if (match(TokenKind::F64)) out_pointee = Type::F64;
         else if (match(TokenKind::Bool)) out_pointee = Type::Bool;
         else if (match(TokenKind::String)) out_pointee = Type::Str;
+        else if (match(TokenKind::Struct))
+        {
+            out_pointee = Type::Struct;
+            out_struct_name = consume(TokenKind::Identifier, "expected struct name").text;
+        }
         else fail(peek(), "expected pointee type after 'ptr'");
         return type;
     }
@@ -641,6 +813,11 @@ Type Parser::parse_type(Type& out_pointee) {
     else if (match(TokenKind::Bool)) type = Type::Bool;
     else if (match(TokenKind::String)) type = Type::Str;
     else if (match(TokenKind::Void)) type = Type::Void;
+    else if (match(TokenKind::Struct))
+    {
+        type = Type::Struct;
+        out_struct_name = consume(TokenKind::Identifier, "expected struct name").text;
+    }
     else fail(peek(), "expected type");
 
     return type;
@@ -668,6 +845,77 @@ StmtPtr Parser::parse_deref_assign() {
     ExprPtr value = parse_expression();
     return at(std::make_unique<DerefAssignStmt>(
         std::make_unique<NameExpr>(name), member, std::move(value)), first);
+}
+
+StructDef Parser::parse_struct_def() {
+    consume(TokenKind::Struct, "expected 'struct'");
+    std::string name = consume(TokenKind::Identifier, "expected struct name").text;
+    StructDef def;
+    def.name = name;
+
+    if (match(TokenKind::LeftBrace))
+    {
+        while (!check(TokenKind::RightBrace) && !check(TokenKind::Eof))
+        {
+            skip_newlines();
+            if (check(TokenKind::RightBrace) || check(TokenKind::Eof))
+            {
+                break;
+            }
+            std::string field_name = consume(TokenKind::Identifier, "expected field name").text;
+            consume(TokenKind::Colon, "expected ':' after field name");
+            Type field_type = Type::I32;
+            Type field_pointee = Type::I32;
+            std::string field_struct_name;
+            field_type = parse_type(field_pointee, field_struct_name);
+            def.fields.push_back(StructField{field_name, field_type, field_struct_name});
+            statement_end();
+        }
+        consume(TokenKind::RightBrace, "expected '}' to close struct");
+    }
+    else
+    {
+        while (!check(TokenKind::End) && !check(TokenKind::Eof))
+        {
+            skip_newlines();
+            if (check(TokenKind::End) || check(TokenKind::Eof))
+            {
+                break;
+            }
+            std::string field_name = consume(TokenKind::Identifier, "expected field name").text;
+            consume(TokenKind::Colon, "expected ':' after field name");
+            Type field_type = Type::I32;
+            Type field_pointee = Type::I32;
+            std::string field_struct_name;
+            field_type = parse_type(field_pointee, field_struct_name);
+            def.fields.push_back(StructField{field_name, field_type, field_struct_name});
+            statement_end();
+        }
+        consume(TokenKind::End, "expected 'end' to close struct");
+    }
+
+    return def;
+}
+
+ExprPtr Parser::parse_struct_literal(std::string struct_name) {
+    consume(TokenKind::LeftBrace, "expected '{' after struct name");
+    std::vector<ExprPtr> fields;
+    if (!check(TokenKind::RightBrace))
+    {
+        do
+        {
+            fields.push_back(parse_expression());
+        } while (match(TokenKind::Comma));
+    }
+    consume(TokenKind::RightBrace, "expected '}' after struct fields");
+    return at(std::make_unique<StructLiteralExpr>(struct_name, std::move(fields)), peek());
+}
+
+ExprPtr Parser::parse_struct_access(ExprPtr base) {
+    const Token& token = peek();
+    consume(TokenKind::Dot, "expected '.'");
+    std::string field = consume(TokenKind::Identifier, "expected field name after '.'").text;
+    return at(std::make_unique<StructAccessExpr>(std::move(base), std::move(field)), token);
 }
 
 }

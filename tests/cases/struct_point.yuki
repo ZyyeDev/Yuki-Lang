@@ -1,0 +1,11 @@
+struct Point
+    x: i32
+    y: i32
+end
+
+function main() -> i32
+    var p = Point{10, 20}
+    print(p.x)
+    print(p.y)
+    return 0
+end

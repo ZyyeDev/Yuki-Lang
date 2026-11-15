@@ -1,0 +1,9 @@
+function main() -> i32
+    var arr[3]
+    var sum = 0
+    for i, v in arr do
+        sum = sum + i
+    end
+    print(sum)
+    return 0
+end

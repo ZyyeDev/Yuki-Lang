@@ -17,6 +17,7 @@ struct Value
     bool is_bool = false;
     Type type = Type::I32;
     Type pointee = Type::I32;
+    std::string struct_name;
 };
 
 class LLVMBackend
@@ -32,18 +33,22 @@ private:
     std::unordered_map<std::string, std::string> slots_;
     std::unordered_map<std::string, Type> types_;
     std::unordered_map<std::string, Type> pointee_types_;
+    std::unordered_map<std::string, std::string> struct_names_;
     std::unordered_map<std::string, std::string> strings_;
+    std::unordered_map<std::string, std::int32_t> array_lengths_;
     std::unordered_set<std::string> consts_;
     std::ostringstream allocas_;
     std::ostringstream body_;
+    std::ostringstream struct_types_;
     int temp_ = 0;
     int string_temp_ = 0;
     const Function* current_function_ = nullptr;
 
     std::string next_temp();
     std::string slot_for(const std::string& name, Type type, Type pointee);
-    std::string llvm_type_name(Type type, Type pointee);
-    std::string llvm_ptr_type(Type type, Type pointee);
+    std::string llvm_type_name(Type type, Type pointee, const std::string& struct_name = "");
+    std::string llvm_ptr_type(Type type, Type pointee, const std::string& struct_name = "");
+    void emit_struct_types(std::ostringstream& out);
     void collect_strings(const Program& program);
     void collect_strings_from_block(const std::vector<StmtPtr>& block);
     void collect_strings_from_stmt(const Stmt& stmt);

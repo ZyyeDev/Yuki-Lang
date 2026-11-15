@@ -132,6 +132,7 @@ std::string LLVMBackend::generate_ir() {
     out << "@.yuki_fmt_str = private unnamed_addr constant [4 x i8] c\"%s\\0A\\00\"\n";
     out << "declare i32 @printf(i8*, ...)\n";
     out << "declare i64 @strlen(i8*)\n";
+    out << "declare i32 @strcmp(i8*, i8*)\n";
     out << "declare i8* @malloc(i64)\n";
     out << "declare i32 @sprintf(i8*, i8*, ...)\n";
     out << "declare i8* @fgets(i8*, i32, i8*)\n";
@@ -152,7 +153,8 @@ std::string LLVMBackend::generate_ir() {
     out << "declare i32 @atoi(i8*)\n";
     out << "@.yuki_fs_mode_r = private unnamed_addr constant [2 x i8] c\"r\\00\"\n";
     out << "@.yuki_fs_mode_w = private unnamed_addr constant [2 x i8] c\"w\\00\"\n";
-    out << "@.yuki_fmt_cat = private unnamed_addr constant [5 x i8] c\"%s%s\\00\"\n\n";
+    out << "@.yuki_fmt_cat = private unnamed_addr constant [5 x i8] c\"%s%s\\00\"\n";
+    out << "@.yuki_fmt_tostring = private unnamed_addr constant [3 x i8] c\"%d\\00\"\n\n";
 
     emit_struct_types(out);
 
@@ -1178,11 +1180,14 @@ if (binary->op == BinOp::Concat)
             return {malloc_result, false, Type::Str};
         }
 
-        const std::string left = as_i32(emit_expr(*binary->left));
-        const std::string right = as_i32(emit_expr(*binary->right));
+        Value left_val = emit_expr(*binary->left);
+        Value right_val = emit_expr(*binary->right);
+        const std::string left = as_i32(left_val);
+        const std::string right = as_i32(right_val);
 
         std::string instruction;
         bool is_comparison = false;
+        bool is_str_cmp = false;
         switch (binary->op)
         {
             case BinOp::Add: instruction = "add"; break;
@@ -1193,8 +1198,28 @@ if (binary->op == BinOp::Concat)
             case BinOp::Le: instruction = "icmp sle"; is_comparison = true; break;
             case BinOp::Gt: instruction = "icmp sgt"; is_comparison = true; break;
             case BinOp::Ge: instruction = "icmp sge"; is_comparison = true; break;
-            case BinOp::Eq: instruction = "icmp eq";  is_comparison = true; break;
-            case BinOp::Ne: instruction = "icmp ne";  is_comparison = true; break;
+            case BinOp::Eq:
+                if (left_val.type == Type::Str && right_val.type == Type::Str)
+                {
+                    is_comparison = true;
+                    is_str_cmp = true;
+                }
+                else
+                {
+                    instruction = "icmp eq";  is_comparison = true; break;
+                }
+                break;
+            case BinOp::Ne:
+                if (left_val.type == Type::Str && right_val.type == Type::Str)
+                {
+                    is_comparison = true;
+                    is_str_cmp = true;
+                }
+                else
+                {
+                    instruction = "icmp ne";  is_comparison = true; break;
+                }
+                break;
             case BinOp::Mod: instruction = "srem"; break;
             case BinOp::And:
             case BinOp::Or:
@@ -1203,7 +1228,15 @@ if (binary->op == BinOp::Concat)
         }
 
         const std::string result = next_temp();
-        const std::string cmp_type = (binary->left->type == Type::Ptr || binary->right->type == Type::Ptr) ? "i8*" : "i32";
+        const std::string cmp_type = (left_val.type == Type::Ptr || right_val.type == Type::Ptr) ? "i8*" : "i32";
+        if (is_str_cmp)
+        {
+            body_ << "  " << result << " = call i32 @strcmp(i8* " << left << ", i8* " << right << ")\n";
+            const std::string cmp_result = next_temp();
+            body_ << "  " << cmp_result << " = icmp " << (binary->op == BinOp::Eq ? "eq" : "ne")
+                  << " i32 " << result << ", 0\n";
+            return {cmp_result, true, Type::Bool};
+        }
         body_ << "  " << result << " = " << instruction
               << " " << cmp_type << " " << left << ", " << right << "\n";
         return {result, is_comparison, is_comparison ? Type::Bool : Type::I32};
@@ -1269,6 +1302,28 @@ if (binary->op == BinOp::Concat)
             const std::string result = next_temp();
             body_ << "  " << result << " = call i32 @atoi(i8* " << arg.ir << ")\n";
             return {result, false, Type::I32};
+        }
+        if (call->name == "tostring")
+        {
+            if (call->args.size() != 1)
+            {
+                throw CompileError("tostring expects exactly one argument",
+                                   call->line, call->column);
+            }
+            Value arg = emit_expr(*call->args[0]);
+            if (arg.type != Type::I32)
+            {
+                throw CompileError("tostring expects an integer argument",
+                                   call->line, call->column);
+            }
+            const std::string buf = next_temp();
+            const std::string buf_ptr = next_temp();
+            body_ << "  " << buf << " = alloca [32 x i8]\n";
+            body_ << "  " << buf_ptr << " = getelementptr [32 x i8], [32 x i8]* " << buf << ", i32 0, i32 0\n";
+            const std::string fmt = next_temp();
+            body_ << "  " << fmt << " = getelementptr [3 x i8], [3 x i8]* @.yuki_fmt_tostring, i32 0, i32 0\n";
+            body_ << "  call i32 @sprintf(i8* " << buf_ptr << ", i8* " << fmt << ", i32 " << arg.ir << ")\n";
+            return {buf_ptr, false, Type::Str};
         }
         if (call->name == "print")
         {

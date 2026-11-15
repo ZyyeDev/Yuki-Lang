@@ -1,0 +1,13 @@
+function main() -> i32
+    var a = "hello"
+    var b = "hello"
+    var c = "world"
+    print(a == b)
+    print(a == c)
+    print(a != c)
+    var s = tostring(42)
+    print(s)
+    print(s == "42")
+    print(tostring(-7) == "-7")
+    return 0
+end

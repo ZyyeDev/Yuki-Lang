@@ -334,6 +334,15 @@ void LLVMBackend::collect_strings_from_stmt(const Stmt& stmt) {
     {
         collect_strings_from_block(for_in_stmt->body);
     }
+    else if (const auto* try_stmt = dynamic_cast<const TryStmt*>(&stmt))
+    {
+        collect_strings_from_block(try_stmt->try_body);
+        collect_strings_from_block(try_stmt->catch_body);
+    }
+    else if (const auto* throw_stmt = dynamic_cast<const ThrowStmt*>(&stmt))
+    {
+        collect_strings_from_expr(*throw_stmt->value);
+    }
 }
 
 void LLVMBackend::collect_strings_from_expr(const Expr& expr) {
@@ -803,6 +812,67 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
         body_ << "  br label %" << loop_label << "\n";
 
         body_ << end_label << ":\n";
+        return false;
+    }
+
+    if (const auto* try_stmt = dynamic_cast<const TryStmt*>(&statement))
+    {
+        const std::string flag_var = "%try_flag_" + std::to_string(temp_++);
+        allocas_ << "  " << flag_var << " = alloca i32\n";
+        body_ << "  store i32 0, i32* " << flag_var << "\n";
+
+        const std::string try_start_label = "try_start_" + std::to_string(label_temp_++);
+        const std::string try_body_label = "try_body_" + std::to_string(label_temp_++);
+        const std::string catch_label = "catch_" + std::to_string(label_temp_++);
+        const std::string end_label = "end_try_" + std::to_string(label_temp_++);
+
+        jmp_buf_stack_.push_back({flag_var, catch_label});
+
+        body_ << "  br label %" << try_start_label << "\n";
+
+        body_ << try_start_label << ":\n";
+        const std::string flag_val = next_temp();
+        body_ << "  " << flag_val << " = load i32, i32* " << flag_var << "\n";
+        const std::string skip = next_temp();
+        body_ << "  " << skip << " = icmp ne i32 " << flag_val << ", 0\n";
+        body_ << "  br i1 " << skip << ", label %" << catch_label << ", label %" << try_body_label << "\n";
+
+        body_ << try_body_label << ":\n";
+        const bool try_returns = emit_block(try_stmt->try_body);
+        if (!try_returns)
+        {
+            body_ << "  br label %" << end_label << "\n";
+        }
+
+        body_ << catch_label << ":\n";
+        const std::string catch_slot = slot_for(try_stmt->catch_var, Type::I32, Type::I32);
+        types_[try_stmt->catch_var] = Type::I32;
+        pointee_types_[try_stmt->catch_var] = Type::I32;
+        const std::string catch_flag_val = next_temp();
+        body_ << "  " << catch_flag_val << " = load i32, i32* " << flag_var << "\n";
+        body_ << "  store i32 " << catch_flag_val << ", i32* " << catch_slot << "\n";
+
+        const bool catch_returns = emit_block(try_stmt->catch_body);
+        if (!catch_returns)
+        {
+            body_ << "  br label %" << end_label << "\n";
+        }
+
+        body_ << end_label << ":\n";
+        jmp_buf_stack_.pop_back();
+        return false;
+    }
+
+    if (const auto* throw_stmt = dynamic_cast<const ThrowStmt*>(&statement))
+    {
+        Value val = emit_expr(*throw_stmt->value);
+        if (jmp_buf_stack_.empty())
+        {
+            throw CompileError("throw outside of try/catch", throw_stmt->line, throw_stmt->column);
+        }
+        body_ << "  store i32 " << val.ir << ", i32* " << jmp_buf_stack_.back().first << "\n";
+        body_ << "  br label %" << jmp_buf_stack_.back().second << "\n";
+        body_ << "  unreachable\n";
         return false;
     }
 

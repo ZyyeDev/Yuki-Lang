@@ -356,6 +356,18 @@ Token Lexer::identifier() {
     {
         kind = TokenKind::Include;
     }
+    else if (text == "try")
+    {
+        kind = TokenKind::Try;
+    }
+    else if (text == "catch")
+    {
+        kind = TokenKind::Catch;
+    }
+    else if (text == "throw")
+    {
+        kind = TokenKind::Throw;
+    }
     else if (text == "break")
     {
         kind = TokenKind::Break;

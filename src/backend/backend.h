@@ -42,7 +42,9 @@ private:
     std::ostringstream struct_types_;
     int temp_ = 0;
     int string_temp_ = 0;
+    int label_temp_ = 0;
     const Function* current_function_ = nullptr;
+    std::vector<std::pair<std::string, std::string>> jmp_buf_stack_;
 
     std::string next_temp();
     std::string slot_for(const std::string& name, Type type, Type pointee);

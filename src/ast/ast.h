@@ -306,6 +306,24 @@ struct IncludeStmt : Stmt
         : path(std::move(p)) {}
 };
 
+struct TryStmt : Stmt
+{
+    std::vector<StmtPtr> try_body;
+    std::string catch_var;
+    std::vector<StmtPtr> catch_body;
+
+    TryStmt(std::vector<StmtPtr> t, std::string c, std::vector<StmtPtr> cb)
+        : try_body(std::move(t)), catch_var(std::move(c)), catch_body(std::move(cb)) {}
+};
+
+struct ThrowStmt : Stmt
+{
+    ExprPtr value;
+
+    explicit ThrowStmt(ExprPtr v)
+        : value(std::move(v)) {}
+};
+
 struct DeclStmt : Stmt
 {
     std::string name;

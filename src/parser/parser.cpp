@@ -270,6 +270,14 @@ StmtPtr Parser::parse_statement() {
         return parse_include();
     }
 
+    if (match(TokenKind::Try)){
+        return parse_try();
+    }
+
+    if (match(TokenKind::Throw)){
+        return parse_throw();
+    }
+
     if (match(TokenKind::For)){
         
         bool is_for_in = false;
@@ -421,6 +429,48 @@ StmtPtr Parser::parse_include() {
     consume(TokenKind::RightParen, "expected ')' after include path");
     statement_end();
     return at(std::make_unique<IncludeStmt>(std::move(path)), first);
+}
+
+StmtPtr Parser::parse_try() {
+    const Token& first = previous();
+    statement_end();
+
+    std::vector<StmtPtr> try_body;
+    while (!check(TokenKind::Catch) && !check(TokenKind::End) && !check(TokenKind::Eof))
+    {
+        skip_newlines();
+        if (check(TokenKind::Catch) || check(TokenKind::End) || check(TokenKind::Eof))
+        {
+            break;
+        }
+        try_body.push_back(parse_statement());
+        statement_end();
+    }
+
+    consume(TokenKind::Catch, "expected 'catch' after try block");
+    std::string catch_var = consume(TokenKind::Identifier, "expected variable name after 'catch'").text;
+    statement_end();
+
+    std::vector<StmtPtr> catch_body;
+    while (!check(TokenKind::End) && !check(TokenKind::Eof))
+    {
+        skip_newlines();
+        if (check(TokenKind::End) || check(TokenKind::Eof))
+        {
+            break;
+        }
+        catch_body.push_back(parse_statement());
+        statement_end();
+    }
+
+    consume(TokenKind::End, "expected 'end' to close try/catch");
+    return at(std::make_unique<TryStmt>(std::move(try_body), std::move(catch_var), std::move(catch_body)), first);
+}
+
+StmtPtr Parser::parse_throw() {
+    const Token& first = previous();
+    ExprPtr value = parse_expression();
+    return at(std::make_unique<ThrowStmt>(std::move(value)), first);
 }
 
 StmtPtr Parser::parse_for() {

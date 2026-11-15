@@ -1,0 +1,12 @@
+function main() -> i32
+    var x = 0
+    try
+        x = 1
+        throw 42
+        x = 2
+    catch e
+        x = e
+    end
+    print(x)
+    return 0
+end

@@ -61,6 +61,8 @@ private:
     StmtPtr parse_for();
     StmtPtr parse_for_in();
     StmtPtr parse_include();
+    StmtPtr parse_try();
+    StmtPtr parse_throw();
     StmtPtr parse_decl();
     StmtPtr parse_array_decl();
     ExprPtr parse_array_access();

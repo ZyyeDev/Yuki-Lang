@@ -1,0 +1,7 @@
+function main() -> i32
+    var s = "hello"
+    print(s.length())
+    var n = tonumber("42")
+    print(n)
+    return 0
+end

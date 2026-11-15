@@ -149,6 +149,7 @@ std::string LLVMBackend::generate_ir() {
     out << "declare double @sqrt(double)\n";
     out << "declare i32 @abs(i32)\n";
     out << "declare double @pow(double, double)\n";
+    out << "declare i32 @atoi(i8*)\n";
     out << "@.yuki_fs_mode_r = private unnamed_addr constant [2 x i8] c\"r\\00\"\n";
     out << "@.yuki_fs_mode_w = private unnamed_addr constant [2 x i8] c\"w\\00\"\n";
     out << "@.yuki_fmt_cat = private unnamed_addr constant [5 x i8] c\"%s%s\\00\"\n\n";
@@ -366,6 +367,14 @@ void LLVMBackend::collect_strings_from_expr(const Expr& expr) {
     else if (const auto* deref = dynamic_cast<const DerefExpr*>(&expr))
     {
         collect_strings_from_expr(*deref->pointer);
+    }
+    else if (const auto* method_call = dynamic_cast<const MethodCallExpr*>(&expr))
+    {
+        collect_strings_from_expr(*method_call->object);
+        for (const auto& arg : method_call->args)
+        {
+            collect_strings_from_expr(*arg);
+        }
     }
 }
 
@@ -1199,6 +1208,30 @@ if (binary->op == BinOp::Concat)
         return {result, is_comparison, is_comparison ? Type::Bool : Type::I32};
     }
 
+    if (const auto* method_call = dynamic_cast<const MethodCallExpr*>(&expr))
+    {
+        Value obj_value = emit_expr(*method_call->object);
+        if (obj_value.type != Type::Str)
+        {
+            throw CompileError("method call on non-string", method_call->line, method_call->column);
+        }
+        if (method_call->method == "length")
+        {
+            if (method_call->args.size() != 0)
+            {
+                throw CompileError("string.length expects no arguments",
+                                   method_call->line, method_call->column);
+            }
+            const std::string len = next_temp();
+            body_ << "  " << len << " = call i64 @strlen(i8* " << obj_value.ir << ")\n";
+            const std::string len_i32 = next_temp();
+            body_ << "  " << len_i32 << " = trunc i64 " << len << " to i32\n";
+            return {len_i32, false, Type::I32};
+        }
+        throw CompileError("unknown string method '" + method_call->method + "'",
+                           method_call->line, method_call->column);
+    }
+
     if (const auto* call = dynamic_cast<const CallExpr*>(&expr))
     {
         if (!call->module.empty())
@@ -1218,6 +1251,23 @@ if (binary->op == BinOp::Concat)
             body_ << "  " << buf_ptr << " = getelementptr [1024 x i8], [1024 x i8]* " << buf << ", i32 0, i32 0\n";
             body_ << "  call i32 (i8*, ...) @scanf(i8* bitcast ([3 x i8]* @.yuki_fmt_input to i8*), i8* " << buf_ptr << ")\n";
             return {buf_ptr, false, Type::Str};
+        }
+        if (call->name == "tonumber")
+        {
+            if (call->args.size() != 1)
+            {
+                throw CompileError("tonumber expects exactly one argument",
+                                   call->line, call->column);
+            }
+            Value arg = emit_expr(*call->args[0]);
+            if (arg.type != Type::Str)
+            {
+                throw CompileError("tonumber expects a string argument",
+                                   call->line, call->column);
+            }
+            const std::string result = next_temp();
+            body_ << "  " << result << " = call i32 @atoi(i8* " << arg.ir << ")\n";
+            return {result, false, Type::I32};
         }
         if (call->name == "print")
         {

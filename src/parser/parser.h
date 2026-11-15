@@ -63,7 +63,6 @@ private:
     ExprPtr parse_range();
     ExprPtr parse_address();
     ExprPtr parse_deref(ExprPtr base);
-    ExprPtr parse_struct_access(ExprPtr base);
     ExprPtr parse_struct_literal(std::string struct_name);
     StmtPtr parse_deref_assign();
     StructDef parse_struct_def();

@@ -151,6 +151,16 @@ struct StructAccessExpr : Expr
         : object(std::move(o)), field(std::move(f)) {}
 };
 
+struct MethodCallExpr : Expr
+{
+    ExprPtr object;
+    std::string method;
+    std::vector<ExprPtr> args;
+
+    MethodCallExpr(ExprPtr o, std::string m, std::vector<ExprPtr> a)
+        : object(std::move(o)), method(std::move(m)), args(std::move(a)) { type = Type::I32; }
+};
+
 struct NullExpr : Expr
 {
     explicit NullExpr() { type = Type::Ptr; }

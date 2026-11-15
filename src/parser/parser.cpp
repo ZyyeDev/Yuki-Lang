@@ -745,7 +745,26 @@ ExprPtr Parser::parse_primary() {
             ExprPtr expr = at(std::make_unique<NameExpr>(name), token);
             while (check(TokenKind::Dot))
             {
-                expr = parse_struct_access(std::move(expr));
+                consume(TokenKind::Dot, "expected '.'");
+                std::string member = consume(TokenKind::Identifier, "expected member name after '.'").text;
+                if (check(TokenKind::LeftParen))
+                {
+                    consume(TokenKind::LeftParen, "expected '(' after method name");
+                    std::vector<ExprPtr> args;
+                    if (!check(TokenKind::RightParen))
+                    {
+                        do
+                        {
+                            args.push_back(parse_expression());
+                        } while (match(TokenKind::Comma));
+                    }
+                    consume(TokenKind::RightParen, "expected ')' after method call arguments");
+                    expr = at(std::make_unique<MethodCallExpr>(std::move(expr), std::move(member), std::move(args)), token);
+                }
+                else
+                {
+                    expr = at(std::make_unique<StructAccessExpr>(std::move(expr), std::move(member)), token);
+                }
             }
             return expr;
         }
@@ -909,13 +928,6 @@ ExprPtr Parser::parse_struct_literal(std::string struct_name) {
     }
     consume(TokenKind::RightBrace, "expected '}' after struct fields");
     return at(std::make_unique<StructLiteralExpr>(struct_name, std::move(fields)), peek());
-}
-
-ExprPtr Parser::parse_struct_access(ExprPtr base) {
-    const Token& token = peek();
-    consume(TokenKind::Dot, "expected '.'");
-    std::string field = consume(TokenKind::Identifier, "expected field name after '.'").text;
-    return at(std::make_unique<StructAccessExpr>(std::move(base), std::move(field)), token);
 }
 
 }

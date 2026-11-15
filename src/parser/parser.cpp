@@ -543,6 +543,29 @@ ExprPtr Parser::parse_primary() {
     {
         std::string name = token.text;
 
+        if (check(TokenKind::Dot) && is_builtin_module(name))
+        {
+            consume(TokenKind::Dot, "expected '.'");
+            std::string func_name = consume(TokenKind::Identifier, "expected function name").text;
+            consume(TokenKind::LeftParen, "expected '(' after module function");
+            std::vector<ExprPtr> args;
+            if (!check(TokenKind::RightParen))
+            {
+                do
+                {
+                    args.push_back(parse_expression());
+                } while (match(TokenKind::Comma));
+            }
+            consume(TokenKind::RightParen, "expected ')' after module call arguments");
+            auto call = std::make_unique<CallExpr>(name, func_name, std::move(args));
+            const ModuleFunction* mfn = find_module_func(name, func_name);
+            if (mfn)
+            {
+                call->type = mfn->return_type;
+            }
+            return at(std::move(call), token);
+        }
+
         if (check(TokenKind::LeftBracket))
         {
             consume(TokenKind::LeftBracket, "expected '['");

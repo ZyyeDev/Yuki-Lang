@@ -54,6 +54,7 @@ private:
     bool emit_statement(const Stmt& statement);
     Value emit_expr(const Expr& expr);
     Value emit_call(const CallExpr& call, bool as_statement);
+    Value emit_module_call(const CallExpr& call);
 
     std::string as_i32(const Value& value);
     std::string as_bool(const Value& value);

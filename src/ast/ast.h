@@ -97,8 +97,12 @@ struct DerefExpr : Expr
 
 struct CallExpr : Expr
 {
+    std::string module;
     std::string name;
     std::vector<ExprPtr> args;
+
+    CallExpr(std::string m, std::string n, std::vector<ExprPtr> a)
+        : module(std::move(m)), name(std::move(n)), args(std::move(a)) {}
 
     CallExpr(std::string n, std::vector<ExprPtr> a)
         : name(std::move(n)), args(std::move(a)) {}
@@ -248,6 +252,24 @@ struct Program
 {
     std::vector<Function> functions;
 };
+
+struct ModuleFunction
+{
+    std::string name;
+    std::vector<Type> param_types;
+    Type return_type = Type::I32;
+    std::string llvm_name;
+};
+
+struct Module
+{
+    std::string name;
+    std::vector<ModuleFunction> functions;
+};
+
+bool is_builtin_module(const std::string& name);
+const Module* find_module(const std::string& name);
+const ModuleFunction* find_module_func(const std::string& module_name, const std::string& func_name);
 
 }
 

@@ -1,0 +1,5 @@
+function main() -> i32
+    var a = math.abs(-5)
+    print(a)
+    return 0
+end

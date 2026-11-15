@@ -10,6 +10,77 @@
 namespace yuki
 {
 
+Module fs_module()
+{
+    Module m;
+    m.name = "fs";
+    m.functions = {
+        {"read", {Type::Str}, Type::Str, "fs_read"},
+        {"write", {Type::Str, Type::Str}, Type::I32, "fs_write"},
+        {"exists", {Type::Str}, Type::Bool, "fs_exists"},
+    };
+    return m;
+}
+
+Module math_module()
+{
+    Module m;
+    m.name = "math";
+    m.functions = {
+        {"sqrt", {Type::F64}, Type::F64, "math_sqrt"},
+        {"abs", {Type::I32}, Type::I32, "math_abs"},
+        {"pow", {Type::F64, Type::F64}, Type::F64, "math_pow"},
+    };
+    return m;
+}
+
+const std::vector<Module>& builtin_modules()
+{
+    static const std::vector<Module> mods = {fs_module(), math_module()};
+    return mods;
+}
+
+bool is_builtin_module(const std::string& name)
+{
+    for (const auto& mod : builtin_modules())
+    {
+        if (mod.name == name)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+const Module* find_module(const std::string& name)
+{
+    for (const auto& mod : builtin_modules())
+    {
+        if (mod.name == name)
+        {
+            return &mod;
+        }
+    }
+    return nullptr;
+}
+
+const ModuleFunction* find_module_func(const std::string& module_name, const std::string& func_name)
+{
+    const Module* mod = find_module(module_name);
+    if (!mod)
+    {
+        return nullptr;
+    }
+    for (const auto& fn : mod->functions)
+    {
+        if (fn.name == func_name)
+        {
+            return &fn;
+        }
+    }
+    return nullptr;
+}
+
 LLVMBackend::LLVMBackend(const Program& program) : program_(program) {
     for (const auto& function : program_.functions)
     {
@@ -49,6 +120,18 @@ std::string LLVMBackend::generate_ir() {
     out << "@.stdin = external global i8*\n";
     out << "@.yuki_fmt_input = private unnamed_addr constant [3 x i8] c\"%s\\00\"\n";
     out << "declare i32 @scanf(i8*, ...)\n";
+    out << "declare i8* @fopen(i8*, i8*)\n";
+    out << "declare i32 @fclose(i8*)\n";
+    out << "declare i64 @fread(i8*, i64, i64, i8*)\n";
+    out << "declare i64 @fwrite(i8*, i64, i64, i8*)\n";
+    out << "declare i32 @fseek(i8*, i64, i32)\n";
+    out << "declare i64 @ftell(i8*)\n";
+    out << "declare void @rewind(i8*)\n";
+    out << "declare double @sqrt(double)\n";
+    out << "declare i32 @abs(i32)\n";
+    out << "declare double @pow(double, double)\n";
+    out << "@.yuki_fs_mode_r = private unnamed_addr constant [2 x i8] c\"r\\00\"\n";
+    out << "@.yuki_fs_mode_w = private unnamed_addr constant [2 x i8] c\"w\\00\"\n";
     out << "@.yuki_fmt_cat = private unnamed_addr constant [5 x i8] c\"%s%s\\00\"\n\n";
 
     for (const auto& function : program_.functions)
@@ -531,7 +614,7 @@ Value LLVMBackend::emit_call(const CallExpr& call, bool as_statement) {
     if (!is_void)
     {
         result = next_temp();
-        body_ << result << " = ";
+        body_ << "  " << result << " = ";
         body_ << "call " << llvm_type_name(target.return_type, Type::I32) << " @" << call.name << "(";
     }
     else
@@ -753,6 +836,10 @@ if (binary->op == BinOp::Concat)
 
     if (const auto* call = dynamic_cast<const CallExpr*>(&expr))
     {
+        if (!call->module.empty())
+        {
+            return emit_module_call(*call);
+        }
         if (call->name == "input")
         {
             if (call->args.size() != 0)
@@ -776,6 +863,122 @@ if (binary->op == BinOp::Concat)
     }
 
     throw CompileError("internal compiler error: unknown expression", expr.line, expr.column);
+}
+
+Value LLVMBackend::emit_module_call(const CallExpr& call) {
+    const ModuleFunction* mfn = find_module_func(call.module, call.name);
+    if (!mfn)
+    {
+        throw CompileError("unknown module function '" + call.module + "." + call.name + "'",
+                           call.line, call.column);
+    }
+
+    // Validate argument count
+    if (call.args.size() != mfn->param_types.size())
+    {
+        throw CompileError("wrong number of arguments for '" + call.module + "." + call.name + "'",
+                           call.line, call.column);
+    }
+
+    // Emit argument values and type-check
+    std::vector<std::string> arg_ir;
+    for (std::size_t i = 0; i < call.args.size(); ++i)
+    {
+        Value arg_value = emit_expr(*call.args[i]);
+        if (arg_value.type != mfn->param_types[i])
+        {
+            throw CompileError("type mismatch in module call argument", call.line, call.column);
+        }
+        arg_ir.push_back(arg_value.ir);
+    }
+
+    std::string result = next_temp();
+    body_ << "  ";
+
+    if (call.module == "fs" && call.name == "read")
+    {
+        // fs.read(path) -> Str
+        // %file = call i8* @fopen(i8* path, i8* "r")
+        const std::string file = next_temp();
+        const std::string mode_r = next_temp();
+        body_ << "  " << mode_r << " = getelementptr [2 x i8], [2 x i8]* @.yuki_fs_mode_r, i32 0, i32 0\n";
+        body_ << "  " << file << " = call i8* @fopen(i8* " << arg_ir[0] << ", i8* " << mode_r << ")\n";
+        // call void @fseek(i8* %file, i64 0, i32 2)
+        body_ << "  call void @fseek(i8* " << file << ", i64 0, i32 2)\n";
+        // %size = call i64 @ftell(i8* %file)
+        const std::string size = next_temp();
+        body_ << "  " << size << " = call i64 @ftell(i8* " << file << ")\n";
+        // call void @rewind(i8* %file)
+        body_ << "  call void @rewind(i8* " << file << ")\n";
+        // %buf = call i8* @malloc(i64 %size)
+        const std::string buf = next_temp();
+        body_ << "  " << buf << " = call i8* @malloc(i64 " << size << ")\n";
+        // call i64 @fread(i8* %buf, i64 1, i64 %size, i8* %file)
+        const std::string one = next_temp();
+        body_ << "  " << one << " = add i64 0, 1\n";
+        body_ << "  call i64 @fread(i8* " << buf << ", i64 1, i64 " << size << ", i8* " << file << ")\n";
+        // call i32 @fclose(i8* %file)
+        body_ << "  call i32 @fclose(i8* " << file << ")\n";
+        return {buf, false, Type::Str};
+    }
+
+    if (call.module == "fs" && call.name == "write")
+    {
+        // fs.write(path, content) -> i32
+        const std::string file = next_temp();
+        const std::string mode_w = next_temp();
+        body_ << "  " << mode_w << " = getelementptr [2 x i8], [2 x i8]* @.yuki_fs_mode_w, i32 0, i32 0\n";
+        body_ << "  " << file << " = call i8* @fopen(i8* " << arg_ir[0] << ", i8* " << mode_w << ")\n";
+        // %len = call i64 @strlen(i8* content)
+        const std::string len = next_temp();
+        body_ << "  " << len << " = call i64 @strlen(i8* " << arg_ir[1] << ")\n";
+        // %written = call i64 @fwrite(i8* content, i64 1, i64 len, i8* file)
+        const std::string written = next_temp();
+        const std::string one = next_temp();
+        body_ << "  " << one << " = add i64 0, 1\n";
+        body_ << "  " << written << " = call i64 @fwrite(i8* " << arg_ir[1] << ", i64 1, i64 " << len << ", i8* " << file << ")\n";
+        // call i32 @fclose(i8* %file)
+        body_ << "  call i32 @fclose(i8* " << file << ")\n";
+        // truncate i64 to i32
+        const std::string written_i32 = next_temp();
+        body_ << "  " << written_i32 << " = trunc i64 " << written << " to i32\n";
+        return {written_i32, false, Type::I32};
+    }
+
+    if (call.module == "fs" && call.name == "exists")
+    {
+        // fs.exists(path) -> Bool
+        const std::string file = next_temp();
+        const std::string mode_r = next_temp();
+        body_ << "  " << mode_r << " = getelementptr [2 x i8], [2 x i8]* @.yuki_fs_mode_r, i32 0, i32 0\n";
+        body_ << "  " << file << " = call i8* @fopen(i8* " << arg_ir[0] << ", i8* " << mode_r << ")\n";
+        const std::string exists = next_temp();
+        body_ << "  " << exists << " = icmp ne i8* " << file << ", null\n";
+        // close if not null (simplified: just close always; fclose(null) is safe)
+        body_ << "  call i32 @fclose(i8* " << file << ")\n";
+        return {exists, true, Type::Bool};
+    }
+
+    if (call.module == "math" && call.name == "sqrt")
+    {
+        body_ << "  " << result << " = call double @sqrt(double " << arg_ir[0] << ")\n";
+        return {result, false, Type::F64};
+    }
+
+    if (call.module == "math" && call.name == "abs")
+    {
+        body_ << result << " = call i32 @abs(i32 " << arg_ir[0] << ")\n";
+        return {result, false, Type::I32};
+    }
+
+    if (call.module == "math" && call.name == "pow")
+    {
+        body_ << result << " = call double @pow(double " << arg_ir[0] << ", double " << arg_ir[1] << ")\n";
+        return {result, false, Type::F64};
+    }
+
+    throw CompileError("unsupported module function '" + call.module + "." + call.name + "'",
+                       call.line, call.column);
 }
 
 }

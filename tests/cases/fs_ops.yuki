@@ -1,0 +1,9 @@
+function main() -> i32
+    var written = fs.write("/tmp/test_fs_write2.txt", "Hello write!")
+    print(written)
+    var ex = fs.exists("/tmp/test_fs_write2.txt")
+    print(ex)
+    var ex2 = fs.exists("/tmp/nonexistent_file_xyz.txt")
+    print(ex2)
+    return 0
+end

@@ -56,6 +56,9 @@ enum class TokenKind
     NotEqual,
     True,
     False,
+    Address,
+    Ptr,
+    Dot,
     StringLiteral,
     Newline,
     Eof

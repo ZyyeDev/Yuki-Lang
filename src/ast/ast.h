@@ -10,8 +10,7 @@ namespace yuki
 {
 enum class Type
 {
-    I32, I64, F64, Bool, Str, Void,
-    Array
+    I32, I64, F64, Bool, Str, Void, Array, Ptr
 };
 
 enum class BinOp
@@ -77,6 +76,23 @@ struct UnaryExpr : Expr
 
     UnaryExpr(UnaryOp o, ExprPtr operand)
         : op(o), operand(std::move(operand)) { type = Type::Bool; }
+};
+
+struct AddressOfExpr : Expr
+{
+    ExprPtr operand;
+
+    explicit AddressOfExpr(ExprPtr operand)
+        : operand(std::move(operand)) {}
+};
+
+struct DerefExpr : Expr
+{
+    ExprPtr pointer;
+    std::string member;
+
+    DerefExpr(ExprPtr p, std::string m)
+        : pointer(std::move(p)), member(std::move(m)) {}
 };
 
 struct CallExpr : Expr
@@ -185,11 +201,12 @@ struct DeclStmt : Stmt
 {
     std::string name;
     Type type;
+    Type pointee = Type::I32;
     ExprPtr value;
     bool is_const;
 
-    DeclStmt(std::string n, Type t, ExprPtr v, bool c)
-        : name(std::move(n)), type(t), value(std::move(v)), is_const(c) {}
+    DeclStmt(std::string n, Type t, Type p, ExprPtr v, bool c)
+        : name(std::move(n)), type(t), pointee(p), value(std::move(v)), is_const(c) {}
 };
 
 struct ArrayDeclStmt : Stmt
@@ -202,10 +219,26 @@ struct ArrayDeclStmt : Stmt
         : name(std::move(n)), size(s), is_const(c) {}
 };
 
+struct DerefAssignStmt : Stmt
+{
+    ExprPtr pointer;
+    std::string member;
+    ExprPtr value;
+
+    DerefAssignStmt(ExprPtr p, std::string m, ExprPtr v)
+        : pointer(std::move(p)), member(std::move(m)), value(std::move(v)) {}
+};
+
 struct Function
 {
     std::string name;
-    std::vector<std::pair<std::string, Type>> parameters;
+    struct Parameter
+    {
+        std::string name;
+        Type type;
+        Type pointee = Type::I32;
+    };
+    std::vector<Parameter> parameters;
     Type return_type = Type::Void;
     std::vector<StmtPtr> body;
     int line = 1;

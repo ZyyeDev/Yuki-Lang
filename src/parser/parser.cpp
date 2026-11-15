@@ -107,14 +107,9 @@ Function Parser::parse_function() {
         {
             const std::string& param_name = consume(TokenKind::Identifier, "expected parameter name").text;
             consume(TokenKind::Colon, "expected ':' after parameter name");
-            Type param_type = Type::I32;
-            if (match(TokenKind::I32)) param_type = Type::I32;
-            else if (match(TokenKind::I64)) param_type = Type::I64;
-            else if (match(TokenKind::F64)) param_type = Type::F64;
-            else if (match(TokenKind::Bool)) param_type = Type::Bool;
-            else if (match(TokenKind::String)) param_type = Type::Str;
-            else fail(peek(), "expected parameter type");
-            function.parameters.push_back({param_name, param_type});
+            Type param_pointee = Type::I32;
+            Type param_type = parse_type(param_pointee);
+            function.parameters.push_back(Function::Parameter{param_name, param_type, param_pointee});
         } while (match(TokenKind::Comma));
     }
 
@@ -123,13 +118,12 @@ Function Parser::parse_function() {
     bool has_return_type = match(TokenKind::Arrow);
     if (has_return_type)
     {
-        if (match(TokenKind::I32)) function.return_type = Type::I32;
-        else if (match(TokenKind::I64)) function.return_type = Type::I64;
-        else if (match(TokenKind::F64)) function.return_type = Type::F64;
-        else if (match(TokenKind::Bool)) function.return_type = Type::Bool;
-        else if (match(TokenKind::String)) function.return_type = Type::Str;
-        else if (match(TokenKind::Void)) function.return_type = Type::Void;
-        else fail(peek(), "expected return type");
+        Type return_pointee = Type::I32;
+        function.return_type = parse_type(return_pointee);
+        if (function.return_type == Type::Ptr)
+        {
+            fail(peek(), "pointer return types are not supported yet");
+        }
     }
 
     statement_end();
@@ -197,6 +191,13 @@ StmtPtr Parser::parse_statement() {
     if (check(TokenKind::Identifier) &&
         current_ + 1 < tokens_.size()){
         std::string name = tokens_[current_].text;
+        if (current_ + 3 < tokens_.size() &&
+            tokens_[current_ + 1].kind == TokenKind::Dot &&
+            tokens_[current_ + 2].kind == TokenKind::Identifier &&
+            tokens_[current_ + 3].kind == TokenKind::Equal)
+        {
+            return parse_deref_assign();
+        }
         if (tokens_[current_ + 1].kind == TokenKind::Equal){
             ++current_;
             ++current_;
@@ -282,16 +283,12 @@ StmtPtr Parser::parse_decl() {
     match(TokenKind::Var);
     std::string name = consume(TokenKind::Identifier, "expected variable name").text;
     Type type = Type::I32;
+    Type pointee = Type::I32;
     bool has_type = false;
     if (match(TokenKind::Colon))
     {
         has_type = true;
-        if (match(TokenKind::I32)) type = Type::I32;
-        else if (match(TokenKind::I64)) type = Type::I64;
-        else if (match(TokenKind::F64)) type = Type::F64;
-        else if (match(TokenKind::Bool)) type = Type::Bool;
-        else if (match(TokenKind::String)) type = Type::Str;
-        else fail(peek(), "expected type");
+        type = parse_type(pointee);
     }
     consume(TokenKind::Equal, "expected '=' after variable name");
     ExprPtr value = parse_expression();
@@ -299,7 +296,7 @@ StmtPtr Parser::parse_decl() {
     {
         type = value->type;
     }
-    return at(std::make_unique<DeclStmt>(name, type, std::move(value), is_const), first);
+    return at(std::make_unique<DeclStmt>(name, type, pointee, std::move(value), is_const), first);
 }
 
 StmtPtr Parser::parse_array_decl() {
@@ -484,6 +481,13 @@ ExprPtr Parser::parse_unary() {
         return at(std::make_unique<BinaryExpr>(BinOp::Sub, std::move(zero), parse_unary()), token);
     }
 
+    if (match(TokenKind::Address))
+    {
+        const Token& addr_token = previous();
+        ExprPtr operand = parse_unary();
+        return at(std::make_unique<AddressOfExpr>(std::move(operand)), addr_token);
+    }
+
     return parse_primary();
 }
 
@@ -549,7 +553,12 @@ ExprPtr Parser::parse_primary() {
 
         if (!match(TokenKind::LeftParen))
         {
-            return at(std::make_unique<NameExpr>(name), token);
+            ExprPtr expr = at(std::make_unique<NameExpr>(name), token);
+            while (check(TokenKind::Dot))
+            {
+                expr = parse_deref(std::move(expr));
+            }
+            return expr;
         }
 
         std::vector<ExprPtr> args;
@@ -580,6 +589,57 @@ ExprPtr Parser::parse_array_literal() {
 
     consume(TokenKind::RightBracket, "expected ']' after array literal");
     return at(std::make_unique<ArrayLiteralExpr>(std::move(elements)), peek());
+}
+
+Type Parser::parse_type(Type& out_pointee) {
+    Type type = Type::I32;
+    out_pointee = Type::I32;
+
+    if (match(TokenKind::Ptr))
+    {
+        type = Type::Ptr;
+        if (match(TokenKind::I32)) out_pointee = Type::I32;
+        else if (match(TokenKind::I64)) out_pointee = Type::I64;
+        else if (match(TokenKind::F64)) out_pointee = Type::F64;
+        else if (match(TokenKind::Bool)) out_pointee = Type::Bool;
+        else if (match(TokenKind::String)) out_pointee = Type::Str;
+        else fail(peek(), "expected pointee type after 'ptr'");
+        return type;
+    }
+
+    if (match(TokenKind::I32)) type = Type::I32;
+    else if (match(TokenKind::I64)) type = Type::I64;
+    else if (match(TokenKind::F64)) type = Type::F64;
+    else if (match(TokenKind::Bool)) type = Type::Bool;
+    else if (match(TokenKind::String)) type = Type::Str;
+    else if (match(TokenKind::Void)) type = Type::Void;
+    else fail(peek(), "expected type");
+
+    return type;
+}
+
+ExprPtr Parser::parse_address() {
+    const Token& token = consume(TokenKind::Address, "expected 'address'");
+    ExprPtr operand = parse_unary();
+    return at(std::make_unique<AddressOfExpr>(std::move(operand)), token);
+}
+
+ExprPtr Parser::parse_deref(ExprPtr base) {
+    const Token& token = peek();
+    consume(TokenKind::Dot, "expected '.'");
+    std::string member = consume(TokenKind::Identifier, "expected member name after '.'").text;
+    return at(std::make_unique<DerefExpr>(std::move(base), std::move(member)), token);
+}
+
+StmtPtr Parser::parse_deref_assign() {
+    const Token& first = peek();
+    std::string name = consume(TokenKind::Identifier, "expected pointer name").text;
+    consume(TokenKind::Dot, "expected '.'");
+    std::string member = consume(TokenKind::Identifier, "expected member name after '.'").text;
+    consume(TokenKind::Equal, "expected '=' after pointer dereference");
+    ExprPtr value = parse_expression();
+    return at(std::make_unique<DerefAssignStmt>(
+        std::make_unique<NameExpr>(name), member, std::move(value)), first);
 }
 
 }

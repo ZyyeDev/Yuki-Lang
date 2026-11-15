@@ -55,6 +55,10 @@ private:
     ExprPtr parse_array_access();
     ExprPtr parse_array_literal();
     ExprPtr parse_range();
+    ExprPtr parse_address();
+    ExprPtr parse_deref(ExprPtr base);
+    StmtPtr parse_deref_assign();
+    Type parse_type(Type& out_pointee);
 };
 
 }

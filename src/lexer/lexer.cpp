@@ -171,6 +171,13 @@ std::vector<Token> Lexer::scan()
             continue;
         }
 
+        if (c == '.')
+        {
+            advance();
+            result.push_back({TokenKind::Dot, ".", start_line, start_column});
+            continue;
+        }
+
         TokenKind kind;
         switch (c)
         {
@@ -310,6 +317,14 @@ Token Lexer::identifier() {
     else if (text == "false")
     {
         kind = TokenKind::False;
+    }
+    else if (text == "address")
+    {
+        kind = TokenKind::Address;
+    }
+    else if (text == "ptr")
+    {
+        kind = TokenKind::Ptr;
     }
 
     return {kind, text, line, column};

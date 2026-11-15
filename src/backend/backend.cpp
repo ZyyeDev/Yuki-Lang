@@ -57,30 +57,30 @@ std::string LLVMBackend::next_temp() {
     return "%v" + std::to_string(temp_++);
 }
 
-std::string LLVMBackend::slot_for(const std::string& name, Type type) {
+std::string LLVMBackend::slot_for(const std::string& name, Type type, Type pointee) {
     auto it = slots_.find(name);
     if (it != slots_.end())
     {
         return it->second;
     }
 
-    std::string llvm_type = llvm_type_name(type);
+    std::string llvm_type = llvm_type_name(type, pointee);
 
     const std::string slot = "%" + name + ".addr";
     allocas_ << "  " << slot << " = alloca " << llvm_type << "\n";
-    if (type == Type::Str || type == Type::Array)
+    if (type == Type::Str || type == Type::Array || type == Type::Ptr)
     {
-        allocas_ << "  store i8* null, " << llvm_ptr_type(type) << " " << slot << "\n";
+        allocas_ << "  store " << llvm_type_name(type, pointee) << " null, " << llvm_ptr_type(type, pointee) << " " << slot << "\n";
     }
     else
     {
-        allocas_ << "  store " << llvm_type << " 0, " << llvm_ptr_type(type) << " " << slot << "\n";
+        allocas_ << "  store " << llvm_type << " 0, " << llvm_ptr_type(type, pointee) << " " << slot << "\n";
     }
     slots_[name] = slot;
     return slot;
 }
 
-std::string LLVMBackend::llvm_type_name(Type type) {
+std::string LLVMBackend::llvm_type_name(Type type, Type pointee) {
     switch (type)
     {
         case Type::I32: return "i32";
@@ -89,12 +89,13 @@ std::string LLVMBackend::llvm_type_name(Type type) {
         case Type::Bool: return "i1";
         case Type::Str: return "i8*";
         case Type::Array: return "i8*";  // array is a pointer to its first element
+        case Type::Ptr: return llvm_type_name(pointee, pointee) + "*";
         case Type::Void: return "void";
     }
     return "i32";
 }
 
-std::string LLVMBackend::llvm_ptr_type(Type type) {
+std::string LLVMBackend::llvm_ptr_type(Type type, Type pointee) {
     switch (type)
     {
         case Type::I32: return "i32*";
@@ -103,6 +104,7 @@ std::string LLVMBackend::llvm_ptr_type(Type type) {
         case Type::Bool: return "i1*";
         case Type::Str: return "i8**";
         case Type::Array: return "i8**";  // pointer to array pointer
+        case Type::Ptr: return llvm_type_name(pointee, pointee) + "*" + "*";
         case Type::Void: return "void*";
     }
     return "i32*";
@@ -156,6 +158,11 @@ void LLVMBackend::collect_strings_from_stmt(const Stmt& stmt) {
         collect_strings_from_expr(*arr_assign->index);
         collect_strings_from_expr(*arr_assign->value);
     }
+    else if (const auto* deref_assign = dynamic_cast<const DerefAssignStmt*>(&stmt))
+    {
+        collect_strings_from_expr(*deref_assign->pointer);
+        collect_strings_from_expr(*deref_assign->value);
+    }
     else if (const auto* expr = dynamic_cast<const ExprStmt*>(&stmt))
     {
         collect_strings_from_expr(*expr->value);
@@ -206,6 +213,14 @@ void LLVMBackend::collect_strings_from_expr(const Expr& expr) {
     {
         collect_strings_from_expr(*array_access->index);
     }
+    else if (const auto* addr = dynamic_cast<const AddressOfExpr*>(&expr))
+    {
+        collect_strings_from_expr(*addr->operand);
+    }
+    else if (const auto* deref = dynamic_cast<const DerefExpr*>(&expr))
+    {
+        collect_strings_from_expr(*deref->pointer);
+    }
 }
 
 void LLVMBackend::emit_function(std::ostringstream& out, const Function& function) {
@@ -220,13 +235,13 @@ void LLVMBackend::emit_function(std::ostringstream& out, const Function& functio
 
     for (std::size_t i = 0; i < function.parameters.size(); ++i)
     {
-        const auto& [name, param_type] = function.parameters[i];
-        if (slots_.count(name))
+        const auto& param = function.parameters[i];
+        if (slots_.count(param.name))
         {
-            throw CompileError("duplicate parameter '" + name + "'", function.line, 1);
+            throw CompileError("duplicate parameter '" + param.name + "'", function.line, 1);
         }
-        const std::string slot = slot_for(name, param_type);
-        body_ << "  store " << llvm_type_name(param_type) << " %arg" << i << ", " << llvm_ptr_type(param_type) << " " << slot << "\n";
+        const std::string slot = slot_for(param.name, param.type, param.pointee);
+        body_ << "  store " << llvm_type_name(param.type, param.pointee) << " %arg" << i << ", " << llvm_ptr_type(param.type, param.pointee) << " " << slot << "\n";
     }
 
     bool returned = emit_block(function.body);
@@ -245,7 +260,7 @@ void LLVMBackend::emit_function(std::ostringstream& out, const Function& functio
     }
 
     out << "define ";
-    out << llvm_type_name(function.return_type);
+    out << llvm_type_name(function.return_type, Type::I32);
     out << " @" << function.name << "(";
 
     for (std::size_t i = 0; i < function.parameters.size(); ++i)
@@ -254,7 +269,7 @@ void LLVMBackend::emit_function(std::ostringstream& out, const Function& functio
         {
             out << ", ";
         }
-        out << llvm_type_name(function.parameters[i].second) << " %arg" << i;
+        out << llvm_type_name(function.parameters[i].type, function.parameters[i].pointee) << " %arg" << i;
     }
 
     out << ") {\nentry:\n" << allocas_.str() << body_.str() << "}\n\n";
@@ -294,7 +309,7 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
                                    ret->line, ret->column);
             }
             const std::string value = emit_expr(*ret->value).ir;
-            body_ << "  ret " << llvm_type_name(current_function_->return_type) << " " << value << "\n";
+            body_ << "  ret " << llvm_type_name(current_function_->return_type, Type::I32) << " " << value << "\n";
         }
         return true;
     }
@@ -302,8 +317,9 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
     if (const auto* decl = dynamic_cast<const DeclStmt*>(&statement)){
         const std::string value = emit_expr(*decl->value).ir;
         types_[decl->name] = decl->type;
-        const std::string slot = slot_for(decl->name, decl->type);
-        body_ << "  store " << llvm_type_name(decl->type) << " " << value << ", " << llvm_ptr_type(decl->type) << " " << slot << "\n";
+        pointee_types_[decl->name] = decl->pointee;
+        const std::string slot = slot_for(decl->name, decl->type, decl->pointee);
+        body_ << "  store " << llvm_type_name(decl->type, decl->pointee) << " " << value << ", " << llvm_ptr_type(decl->type, decl->pointee) << " " << slot << "\n";
         if (decl->is_const)
         {
             consts_.insert(decl->name);
@@ -314,7 +330,8 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
     if (const auto* arr_decl = dynamic_cast<const ArrayDeclStmt*>(&statement))
     {
         types_[arr_decl->name] = Type::I32;
-        const std::string slot = slot_for(arr_decl->name, Type::I32);
+        pointee_types_[arr_decl->name] = Type::I32;
+        const std::string slot = slot_for(arr_decl->name, Type::I32, Type::I32);
         body_ << "  store i32 " << arr_decl->size << ", i32* " << slot << "\n";
         if (arr_decl->is_const)
         {
@@ -332,8 +349,9 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
         }
         const std::string value = emit_expr(*assign->value).ir;
         Type var_type = types_[assign->name];
-        const std::string slot = slot_for(assign->name, var_type);
-        body_ << "  store " << llvm_type_name(var_type) << " " << value << ", " << llvm_ptr_type(var_type) << " " << slot << "\n";
+        Type var_pointee = pointee_types_[assign->name];
+        const std::string slot = slot_for(assign->name, var_type, var_pointee);
+        body_ << "  store " << llvm_type_name(var_type, var_pointee) << " " << value << ", " << llvm_ptr_type(var_type, var_pointee) << " " << slot << "\n";
         return false;
     }
 
@@ -346,10 +364,24 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
         }
         const std::string index = emit_expr(*arr_assign->index).ir;
         const std::string value = emit_expr(*arr_assign->value).ir;
-        const std::string slot = slot_for(arr_assign->name, Type::I32);
+        const std::string slot = slot_for(arr_assign->name, Type::I32, Type::I32);
         const std::string ptr = next_temp();
         body_ << "  " << ptr << " = getelementptr i32, i32* " << slot << ", i32 " << index << "\n";
         body_ << "  store i32 " << value << ", i32* " << ptr << "\n";
+        return false;
+    }
+
+    if (const auto* deref_assign = dynamic_cast<const DerefAssignStmt*>(&statement))
+    {
+        Value ptr_value = emit_expr(*deref_assign->pointer);
+        if (ptr_value.type != Type::Ptr)
+        {
+            throw CompileError("cannot assign through non-pointer", deref_assign->line, deref_assign->column);
+        }
+        Type pointee = ptr_value.pointee;
+        const std::string value = emit_expr(*deref_assign->value).ir;
+        body_ << "  store " << llvm_type_name(pointee, pointee) << " " << value
+              << ", " << llvm_ptr_type(pointee, pointee) << " " << ptr_value.ir << "\n";
         return false;
     }
 
@@ -468,7 +500,8 @@ Value LLVMBackend::emit_call(const CallExpr& call, bool as_statement) {
     std::vector<std::string> args;
     for (std::size_t i = 0; i < call.args.size(); ++i)
     {
-        Type param_type = target.parameters[i].second;
+        const auto& param = target.parameters[i];
+        Type param_type = param.type;
         Value arg_value = emit_expr(*call.args[i]);
         if (arg_value.type != param_type)
         {
@@ -483,7 +516,7 @@ Value LLVMBackend::emit_call(const CallExpr& call, bool as_statement) {
     {
         result = next_temp();
         body_ << result << " = ";
-        body_ << "call " << llvm_type_name(target.return_type) << " @" << call.name << "(";
+        body_ << "call " << llvm_type_name(target.return_type, Type::I32) << " @" << call.name << "(";
     }
     else
     {
@@ -495,7 +528,7 @@ Value LLVMBackend::emit_call(const CallExpr& call, bool as_statement) {
         {
             body_ << ", ";
         }
-        body_ << llvm_type_name(target.parameters[i].second) << " " << args[i];
+        body_ << llvm_type_name(target.parameters[i].type, target.parameters[i].pointee) << " " << args[i];
     }
     body_ << ")\n";
     return {result, target.return_type == Type::Bool, target.return_type};
@@ -554,15 +587,15 @@ if (global_name.empty())
 
         const std::string result = next_temp();
         const std::string size = std::to_string(arr_literal->elements.size());
-        body_ << "  " << result << " = alloca [" << size << " x " << llvm_type_name(element_type) << "]\n";
+        body_ << "  " << result << " = alloca [" << size << " x " << llvm_type_name(element_type, element_type) << "]\n";
         
         for (std::size_t i = 0; i < arr_literal->elements.size(); ++i)
         {
             const std::string value = emit_expr(*arr_literal->elements[i]).ir;
             const std::string index = std::to_string(i);
             const std::string ptr = next_temp();
-            body_ << "  " << ptr << " = getelementptr [" << size << " x " << llvm_type_name(element_type) << "], " << llvm_ptr_type(element_type) << " " << result << ", i32 0, i32 " << index << "\n";
-            body_ << "  store " << llvm_type_name(element_type) << " " << value << ", " << llvm_ptr_type(element_type) << " " << ptr << "\n";
+            body_ << "  " << ptr << " = getelementptr [" << size << " x " << llvm_type_name(element_type, element_type) << "], " << llvm_ptr_type(element_type, element_type) << " " << result << ", i32 0, i32 " << index << "\n";
+            body_ << "  store " << llvm_type_name(element_type, element_type) << " " << value << ", " << llvm_ptr_type(element_type, element_type) << " " << ptr << "\n";
         }
         
         return {result, false, Type::Array};
@@ -577,15 +610,16 @@ if (global_name.empty())
                                name->line, name->column);
         }
         Type var_type = types_[name->name];
+        Type var_pointee = pointee_types_[name->name];
         const std::string result = next_temp();
-        body_ << "  " << result << " = load " << llvm_type_name(var_type) << ", " << llvm_ptr_type(var_type) << " " << it->second << "\n";
+        body_ << "  " << result << " = load " << llvm_type_name(var_type, var_pointee) << ", " << llvm_ptr_type(var_type, var_pointee) << " " << it->second << "\n";
         return {result, var_type == Type::Bool, var_type};
     }
 
 if (const auto* array_access = dynamic_cast<const ArrayAccessExpr*>(&expr))
     {
         const std::string index = emit_expr(*array_access->index).ir;
-        const std::string slot = slot_for(array_access->name, Type::Array);
+        const std::string slot = slot_for(array_access->name, Type::Array, Type::I32);
         const std::string ptr_slot = next_temp();
         body_ << "  " << ptr_slot << " = load i8*, i8** " << slot << "\n";
         const std::string ptr = next_temp();
@@ -593,6 +627,36 @@ if (const auto* array_access = dynamic_cast<const ArrayAccessExpr*>(&expr))
         const std::string result = next_temp();
         body_ << "  " << result << " = load i32, i32* " << ptr << "\n";
         return {result, false, Type::I32};
+    }
+
+    if (const auto* deref = dynamic_cast<const DerefExpr*>(&expr))
+    {
+        Value ptr_value = emit_expr(*deref->pointer);
+        if (ptr_value.type != Type::Ptr)
+        {
+            throw CompileError("cannot dereference non-pointer", deref->line, deref->column);
+        }
+        Type pointee = ptr_value.pointee;
+        const std::string result = next_temp();
+        body_ << "  " << result << " = load " << llvm_type_name(pointee, pointee)
+              << ", " << llvm_ptr_type(pointee, pointee) << " " << ptr_value.ir << "\n";
+        return {result, false, pointee};
+    }
+
+    if (const auto* addr = dynamic_cast<const AddressOfExpr*>(&expr))
+    {
+        if (const auto* name = dynamic_cast<const NameExpr*>(addr->operand.get()))
+        {
+            auto it = slots_.find(name->name);
+            if (it == slots_.end())
+            {
+                throw CompileError("unknown variable '" + name->name + "'",
+                                   name->line, name->column);
+            }
+            Type var_type = types_[name->name];
+            return {it->second, false, Type::Ptr, var_type};
+        }
+        throw CompileError("address-of requires a variable", addr->line, addr->column);
     }
 
     if (const auto* unary = dynamic_cast<const UnaryExpr*>(&expr))

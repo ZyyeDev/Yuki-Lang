@@ -332,6 +332,10 @@ Token Lexer::identifier() {
     {
         kind = TokenKind::Struct;
     }
+    else if (text == "array")
+    {
+        kind = TokenKind::Array;
+    }
     else if (text == "for")
     {
         kind = TokenKind::For;
@@ -380,6 +384,16 @@ Token Lexer::number() {
     while (std::isdigit(static_cast<unsigned char>(peek())))
     {
         advance();
+    }
+
+    if (peek() == '.' && std::isdigit(static_cast<unsigned char>(peek_next())))
+    {
+        advance();
+        while (std::isdigit(static_cast<unsigned char>(peek())))
+        {
+            advance();
+        }
+        return {TokenKind::Float, source_.substr(start, pos_ - start), line, column};
     }
 
     return {TokenKind::Number, source_.substr(start, pos_ - start), line, column};

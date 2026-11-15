@@ -13,6 +13,7 @@ enum class TokenKind
 {
     Identifier,
     Number,
+    Float,
     Fn,
     Return,
     End,
@@ -60,6 +61,7 @@ enum class TokenKind
     Ptr,
     Dot,
     Struct,
+    Array,
     For,
     Do,
     Null,

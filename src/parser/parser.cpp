@@ -740,6 +740,20 @@ ExprPtr Parser::parse_primary() {
         return at(std::make_unique<StringExpr>(token.text), token);
     }
 
+    if (match(TokenKind::Float))
+    {
+        double value = 0.0;
+        try
+        {
+            value = std::stod(token.text);
+        }
+        catch (const std::exception&)
+        {
+            value = 0.0;
+        }
+        return at(std::make_unique<FloatExpr>(value), token);
+    }
+
     if (match(TokenKind::Number))
     {
         long long value = 0;
@@ -908,6 +922,23 @@ Type Parser::parse_type(Type& out_pointee, std::string& out_struct_name) {
             out_struct_name = consume(TokenKind::Identifier, "expected struct name").text;
         }
         else fail(peek(), "expected pointee type after 'ptr'");
+        return type;
+    }
+
+    if (match(TokenKind::Array))
+    {
+        type = Type::Array;
+        if (match(TokenKind::I32)) out_pointee = Type::I32;
+        else if (match(TokenKind::I64)) out_pointee = Type::I64;
+        else if (match(TokenKind::F64)) out_pointee = Type::F64;
+        else if (match(TokenKind::Bool)) out_pointee = Type::Bool;
+        else if (match(TokenKind::String)) out_pointee = Type::Str;
+        else if (match(TokenKind::Struct))
+        {
+            out_pointee = Type::Struct;
+            out_struct_name = consume(TokenKind::Identifier, "expected struct name").text;
+        }
+        else fail(peek(), "expected element type after 'array'");
         return type;
     }
 

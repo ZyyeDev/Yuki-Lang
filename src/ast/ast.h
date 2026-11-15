@@ -53,6 +53,12 @@ struct StringExpr : Expr
     explicit StringExpr(std::string v) : value(std::move(v)) { type = Type::Str; }
 };
 
+struct FloatExpr : Expr
+{
+    double value;
+    explicit FloatExpr(double v) : value(v) { type = Type::F64; }
+};
+
 struct NameExpr : Expr
 {
     std::string name;

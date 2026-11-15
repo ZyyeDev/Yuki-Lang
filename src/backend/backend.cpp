@@ -47,6 +47,9 @@ Module net_module()
         {"close", {Type::I32}, Type::I32, "net_close"},
         {"http_get", {Type::Str}, Type::Str, "net_http_get"},
         {"http_post", {Type::Str, Type::Str}, Type::Str, "net_http_post"},
+        {"bind", {Type::I32, Type::Str, Type::I32}, Type::I32, "net_bind"},
+        {"listen", {Type::I32, Type::I32}, Type::I32, "net_listen"},
+        {"accept", {Type::I32}, Type::I32, "net_accept"},
     };
     return m;
 }
@@ -142,6 +145,7 @@ std::string LLVMBackend::generate_ir() {
             << value << "\\00\"\n";
     }
 
+    // ngl looking at this, i kinda think this was a bid idea
     out << "\n@.yuki_fmt_i32 = private unnamed_addr constant [4 x i8] c\"%d\\0A\\00\"\n";
     out << "@.yuki_fmt_i64 = private unnamed_addr constant [6 x i8] c\"%lld\\0A\\00\"\n";
     out << "@.yuki_fmt_f64 = private unnamed_addr constant [4 x i8] c\"%f\\0A\\00\"\n";
@@ -162,6 +166,9 @@ std::string LLVMBackend::generate_ir() {
     out << "declare i32 @closesocket(i32)\n";
     out << "declare i8* @net_http_get(i8*)\n";
     out << "declare i8* @net_http_post(i8*, i8*)\n";
+    out << "declare i32 @net_bind(i32, i8*, i32)\n";
+    out << "declare i32 @net_listen(i32, i32)\n";
+    out << "declare i32 @net_accept(i32)\n";
     out << "declare i8* @fopen(i8*, i8*)\n";
     out << "declare i32 @fclose(i8*)\n";
     out << "declare i64 @fread(i8*, i64, i64, i8*)\n";
@@ -1575,6 +1582,24 @@ Value LLVMBackend::emit_module_call(const CallExpr& call) {
     if (call.module == "net" && call.name == "close")
     {
         body_ << "  " << result << " = call i32 @closesocket(i32 " << arg_ir[0] << ")\n";
+        return {result, false, Type::I32};
+    }
+
+    if (call.module == "net" && call.name == "bind")
+    {
+        body_ << "  " << result << " = call i32 @net_bind(i32 " << arg_ir[0] << ", i8* " << arg_ir[1] << ", i32 " << arg_ir[2] << ")\n";
+        return {result, false, Type::I32};
+    }
+
+    if (call.module == "net" && call.name == "listen")
+    {
+        body_ << "  " << result << " = call i32 @net_listen(i32 " << arg_ir[0] << ", i32 " << arg_ir[1] << ")\n";
+        return {result, false, Type::I32};
+    }
+
+    if (call.module == "net" && call.name == "accept")
+    {
+        body_ << "  " << result << " = call i32 @net_accept(i32 " << arg_ir[0] << ")\n";
         return {result, false, Type::I32};
     }
 

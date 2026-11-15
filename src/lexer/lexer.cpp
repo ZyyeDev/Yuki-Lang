@@ -153,6 +153,14 @@ std::vector<Token> Lexer::scan()
             continue;
         }
 
+        if (c == '.' && peek_next() == '.')
+        {
+            advance();
+            advance();
+            result.push_back({TokenKind::Concat, "..", start_line, start_column});
+            continue;
+        }
+
         TokenKind kind;
         switch (c)
         {

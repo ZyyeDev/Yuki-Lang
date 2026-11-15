@@ -17,7 +17,8 @@ enum class BinOp
 {
     Add, Sub, Mul, Div, Mod,
     Lt, Le, Gt, Ge, Eq, Ne,
-    And, Or
+    And, Or,
+    Concat
 };
 
 enum class UnaryOp

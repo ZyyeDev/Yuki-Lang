@@ -45,6 +45,7 @@ enum class TokenKind
     Bang,
     And,
     Or,
+    Concat,
     Less,
     LessEqual,
     Greater,

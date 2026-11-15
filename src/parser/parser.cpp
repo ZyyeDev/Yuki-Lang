@@ -358,8 +358,24 @@ ExprPtr Parser::parse_logical_not() {
     return parse_comparison();
 }
 
+ExprPtr Parser::parse_concat() {
+    ExprPtr expr = parse_logical_or();
+
+    while (check(TokenKind::Concat))
+    {
+        const Token& op_token = peek();
+        ++current_;
+        ExprPtr right = parse_logical_or();
+        auto bin = std::make_unique<BinaryExpr>(BinOp::Concat, std::move(expr), std::move(right));
+        bin->type = Type::Str;
+        expr = at(std::move(bin), op_token);
+    }
+
+    return expr;
+}
+
 ExprPtr Parser::parse_expression() {
-    return parse_logical_or();
+    return parse_concat();
 }
 
 ExprPtr Parser::parse_comparison() {
@@ -418,7 +434,12 @@ ExprPtr Parser::parse_addition() {
         }
         const Token& op_token = peek();
         ++current_;
-        expr = at(std::make_unique<BinaryExpr>(op, std::move(expr), parse_multiplication()), op_token);
+        ExprPtr right = parse_multiplication();
+        if (op == BinOp::Add && expr->type == Type::Str && right->type == Type::Str)
+        {
+            fail(op_token, "cannot concatenate strings with +. use .. instead");
+        }
+        expr = at(std::make_unique<BinaryExpr>(op, std::move(expr), std::move(right)), op_token);
     }
 
     return expr;

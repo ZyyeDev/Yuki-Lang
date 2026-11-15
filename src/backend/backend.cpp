@@ -39,7 +39,11 @@ std::string LLVMBackend::generate_ir() {
 
     out << "\n@.yuki_fmt_i32 = private unnamed_addr constant [4 x i8] c\"%d\\0A\\00\"\n";
     out << "@.yuki_fmt_str = private unnamed_addr constant [4 x i8] c\"%s\\0A\\00\"\n";
-    out << "declare i32 @printf(i8*, ...)\n\n";
+    out << "declare i32 @printf(i8*, ...)\n";
+    out << "declare i64 @strlen(i8*)\n";
+    out << "declare i8* @malloc(i64)\n";
+    out << "declare i32 @sprintf(i8*, i8*, ...)\n";
+    out << "@.yuki_fmt_cat = private unnamed_addr constant [5 x i8] c\"%s%s\\00\"\n\n";
 
     for (const auto& function : program_.functions)
     {
@@ -562,7 +566,7 @@ Value LLVMBackend::emit_expr(const Expr& expr) {
         return {result, true, Type::Bool};
     }
 
-    if (const auto* binary = dynamic_cast<const BinaryExpr*>(&expr))
+if (const auto* binary = dynamic_cast<const BinaryExpr*>(&expr))
     {
         if (binary->op == BinOp::And || binary->op == BinOp::Or)
         {
@@ -580,6 +584,24 @@ Value LLVMBackend::emit_expr(const Expr& expr) {
             }
             body_ << "  " << result << " = " << instruction << " i1 " << left << ", " << right << "\n";
             return {result, true, Type::Bool};
+        }
+
+if (binary->op == BinOp::Concat)
+        {
+            const std::string left = emit_expr(*binary->left).ir;
+            const std::string right = emit_expr(*binary->right).ir;
+            const std::string len_left = next_temp();
+            const std::string len_right = next_temp();
+            const std::string sum = next_temp();
+            const std::string total_len = next_temp();
+            const std::string malloc_result = next_temp();
+            body_ << "  " << len_left << " = call i64 @strlen(i8* " << left << ")\n";
+            body_ << "  " << len_right << " = call i64 @strlen(i8* " << right << ")\n";
+            body_ << "  " << sum << " = add i64 " << len_left << ", " << len_right << "\n";
+            body_ << "  " << total_len << " = add i64 " << sum << ", 1\n";
+            body_ << "  " << malloc_result << " = call i8* @malloc(i64 " << total_len << ")\n";
+            body_ << "  call i32 @sprintf(i8* " << malloc_result << ", i8* getelementptr inbounds ([5 x i8], i8* @.yuki_fmt_cat, i32 0, i32 0), i8* " << left << ", i8* " << right << ")\n";
+            return {malloc_result, false, Type::Str};
         }
 
         const std::string left = as_i32(emit_expr(*binary->left));

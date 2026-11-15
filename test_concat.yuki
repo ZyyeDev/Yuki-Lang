@@ -1,0 +1,7 @@
+function main() -> i32
+    var a = "hello "
+    var b = "world"
+    var c = a .. b
+    print(c)
+    return 0
+end

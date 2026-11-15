@@ -41,6 +41,7 @@ private:
     ExprPtr parse_logical_or();
     ExprPtr parse_logical_and();
     ExprPtr parse_logical_not();
+    ExprPtr parse_concat();
     ExprPtr parse_comparison();
     ExprPtr parse_addition();
     ExprPtr parse_multiplication();

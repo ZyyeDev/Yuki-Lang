@@ -35,9 +35,23 @@ Module math_module()
     return m;
 }
 
+Module net_module()
+{
+    Module m;
+    m.name = "net";
+    m.functions = {
+        {"socket", {Type::I32, Type::I32, Type::I32}, Type::I32, "net_socket"},
+        {"connect", {Type::I32, Type::Str, Type::I32}, Type::I32, "net_connect"},
+        {"send", {Type::I32, Type::Str, Type::I64, Type::I32}, Type::I64, "net_send"},
+        {"recv", {Type::I32, Type::Str, Type::I64, Type::I32}, Type::I64, "net_recv"},
+        {"close", {Type::I32}, Type::I32, "net_close"},
+    };
+    return m;
+}
+
 const std::vector<Module>& builtin_modules()
 {
-    static const std::vector<Module> mods = {fs_module(), math_module()};
+    static const std::vector<Module> mods = {fs_module(), math_module(), net_module()};
     return mods;
 }
 
@@ -139,6 +153,11 @@ std::string LLVMBackend::generate_ir() {
     out << "@.stdin = external global i8*\n";
     out << "@.yuki_fmt_input = private unnamed_addr constant [3 x i8] c\"%s\\00\"\n";
     out << "declare i32 @scanf(i8*, ...)\n";
+    out << "declare i32 @socket(i32, i32, i32)\n";
+    out << "declare i32 @connect(i32, i8*, i32)\n";
+    out << "declare i64 @send(i32, i8*, i64, i32)\n";
+    out << "declare i64 @recv(i32, i8*, i64, i32)\n";
+    out << "declare i32 @closesocket(i32)\n";
     out << "declare i8* @fopen(i8*, i8*)\n";
     out << "declare i32 @fclose(i8*)\n";
     out << "declare i64 @fread(i8*, i64, i64, i8*)\n";
@@ -1515,14 +1534,44 @@ Value LLVMBackend::emit_module_call(const CallExpr& call) {
 
     if (call.module == "math" && call.name == "abs")
     {
-        body_ << result << " = call i32 @abs(i32 " << arg_ir[0] << ")\n";
+        body_ << "  " << result << " = call i32 @abs(i32 " << arg_ir[0] << ")\n";
         return {result, false, Type::I32};
     }
 
     if (call.module == "math" && call.name == "pow")
     {
-        body_ << result << " = call double @pow(double " << arg_ir[0] << ", double " << arg_ir[1] << ")\n";
+        body_ << "  " << result << " = call double @pow(double " << arg_ir[0] << ", double " << arg_ir[1] << ")\n";
         return {result, false, Type::F64};
+    }
+
+    if (call.module == "net" && call.name == "socket")
+    {
+        body_ << "  " << result << " = call i32 @socket(i32 " << arg_ir[0] << ", i32 " << arg_ir[1] << ", i32 " << arg_ir[2] << ")\n";
+        return {result, false, Type::I32};
+    }
+
+    if (call.module == "net" && call.name == "connect")
+    {
+        body_ << "  " << result << " = call i32 @connect(i32 " << arg_ir[0] << ", i8* " << arg_ir[1] << ", i32 " << arg_ir[2] << ")\n";
+        return {result, false, Type::I32};
+    }
+
+    if (call.module == "net" && call.name == "send")
+    {
+        body_ << "  " << result << " = call i64 @send(i32 " << arg_ir[0] << ", i8* " << arg_ir[1] << ", i64 " << arg_ir[2] << ", i32 " << arg_ir[3] << ")\n";
+        return {result, false, Type::I64};
+    }
+
+    if (call.module == "net" && call.name == "recv")
+    {
+        body_ << "  " << result << " = call i64 @recv(i32 " << arg_ir[0] << ", i8* " << arg_ir[1] << ", i64 " << arg_ir[2] << ", i32 " << arg_ir[3] << ")\n";
+        return {result, false, Type::I64};
+    }
+
+    if (call.module == "net" && call.name == "close")
+    {
+        body_ << "  " << result << " = call i32 @closesocket(i32 " << arg_ir[0] << ")\n";
+        return {result, false, Type::I32};
     }
 
     throw CompileError("unsupported module function '" + call.module + "." + call.name + "'",

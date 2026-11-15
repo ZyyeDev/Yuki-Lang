@@ -247,13 +247,13 @@ void LLVMBackend::emit_struct_types(std::ostringstream& out) {
 }
 
 std::string LLVMBackend::as_i32(const Value& value) {
-    if (!value.is_bool)
+    if (value.is_bool || value.type == Type::Bool)
     {
-        return value.ir;
+        const std::string result = next_temp();
+        body_ << "  " << result << " = zext i1 " << value.ir << " to i32\n";
+        return result;
     }
-    const std::string result = next_temp();
-    body_ << "  " << result << " = zext i1 " << value.ir << " to i32\n";
-    return result;
+    return value.ir;
 }
 
 std::string LLVMBackend::as_bool(const Value& value) {
@@ -470,11 +470,11 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
     }
 
     if (const auto* decl = dynamic_cast<const DeclStmt*>(&statement)){
-        const std::string value = emit_expr(*decl->value).ir;
-        types_[decl->name] = decl->type;
-        pointee_types_[decl->name] = decl->pointee;
-        struct_names_[decl->name] = decl->struct_name;
-        const std::string slot = slot_for(decl->name, decl->type, decl->pointee);
+        Value value = emit_expr(*decl->value);
+        types_[decl->name] = value.type;
+        pointee_types_[decl->name] = value.pointee;
+        struct_names_[decl->name] = value.struct_name;
+        const std::string slot = slot_for(decl->name, value.type, value.pointee);
         if (decl->type == Type::Struct)
         {
             const StructDef* def = find_struct(program_, decl->struct_name);
@@ -485,7 +485,7 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
                     const std::string index = std::to_string(i);
                     const std::string src_ptr = next_temp();
                     const std::string dst_ptr = next_temp();
-                    body_ << "  " << src_ptr << " = getelementptr %" << decl->struct_name << ", %" << decl->struct_name << "* " << value << ", i32 0, i32 " << index << "\n";
+                    body_ << "  " << src_ptr << " = getelementptr %" << decl->struct_name << ", %" << decl->struct_name << "* " << value.ir << ", i32 0, i32 " << index << "\n";
                     body_ << "  " << dst_ptr << " = getelementptr %" << decl->struct_name << ", %" << decl->struct_name << "* " << slot << ", i32 0, i32 " << index << "\n";
                     const std::string loaded = next_temp();
                     body_ << "  " << loaded << " = load " << llvm_type_name(def->fields[i].type, Type::I32, def->fields[i].struct_name) << ", " << llvm_ptr_type(def->fields[i].type, Type::I32, def->fields[i].struct_name) << " " << src_ptr << "\n";
@@ -495,7 +495,7 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
         }
         else
         {
-            body_ << "  store " << llvm_type_name(decl->type, decl->pointee, decl->struct_name) << " " << value << ", " << llvm_ptr_type(decl->type, decl->pointee, decl->struct_name) << " " << slot << "\n";
+            body_ << "  store " << llvm_type_name(value.type, value.pointee, value.struct_name) << " " << value.ir << ", " << llvm_ptr_type(value.type, value.pointee, value.struct_name) << " " << slot << "\n";
         }
         if (decl->is_const)
         {

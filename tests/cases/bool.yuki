@@ -1,0 +1,17 @@
+function is_positive(n: i32) -> bool
+    if n > 0
+        return true
+    else
+        return false
+    end
+end
+
+function main() -> i32
+    var b: bool = true
+    var c: bool = false
+    print(b)
+    print(c)
+    print(is_positive(5))
+    print(is_positive(-3))
+    return 0
+end

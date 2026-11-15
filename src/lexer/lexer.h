@@ -66,6 +66,7 @@ enum class TokenKind
     Break,
     Continue,
     In,
+    Include,
     LeftBrace,
     RightBrace,
     StringLiteral,

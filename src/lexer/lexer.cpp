@@ -348,6 +348,10 @@ Token Lexer::identifier() {
     {
         kind = TokenKind::In;
     }
+    else if (text == "include")
+    {
+        kind = TokenKind::Include;
+    }
     else if (text == "break")
     {
         kind = TokenKind::Break;

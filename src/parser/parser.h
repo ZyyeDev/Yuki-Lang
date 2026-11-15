@@ -4,6 +4,7 @@
 #include "../error/error.h"
 #include "../lexer/lexer.h"
 
+#include <filesystem>
 #include <string>
 #include <utility>
 #include <vector>
@@ -11,12 +12,15 @@
 namespace yuki
 {
 
+namespace fs = std::filesystem;
+
 class Parser
 {
 public:
     explicit Parser(std::vector<Token> tokens);
 
     Program parse();
+    Program parse_from_file(const std::string& path);
 
 private:
     std::vector<Token> tokens_;
@@ -56,6 +60,7 @@ private:
     StmtPtr parse_while();
     StmtPtr parse_for();
     StmtPtr parse_for_in();
+    StmtPtr parse_include();
     StmtPtr parse_decl();
     StmtPtr parse_array_decl();
     ExprPtr parse_array_access();
@@ -67,6 +72,8 @@ private:
     StmtPtr parse_deref_assign();
     StructDef parse_struct_def();
     Type parse_type(Type& out_pointee, std::string& out_struct_name);
+
+    std::string resolve_include_path(const std::string& path);
 };
 
 }

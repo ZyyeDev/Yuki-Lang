@@ -1,12 +1,17 @@
 #include "parser.h"
 
+#include "../cli/cli.h"
 #include <cstdint>
+#include <filesystem>
+#include <iterator>
 #include <limits>
 #include <stdexcept>
 #include <string>
 
 namespace yuki
 {
+
+namespace fs = std::filesystem;
 
 namespace
 {
@@ -26,6 +31,7 @@ Parser::Parser(std::vector<Token> tokens) : tokens_(std::move(tokens)) {}
 Program Parser::parse() {
     program_.functions.clear();
     program_.structs.clear();
+    program_.includes.clear();
     skip_newlines();
 
     while (!check(TokenKind::Eof))
@@ -34,6 +40,16 @@ Program Parser::parse() {
         {
             program_.structs.push_back(parse_struct_def());
         }
+        else if (match(TokenKind::Include))
+        {
+            auto include_ptr = parse_include();
+            auto* inc = dynamic_cast<IncludeStmt*>(include_ptr.get());
+            if (!inc)
+            {
+                fail(peek(), "expected include statement");
+            }
+            program_.includes.push_back(std::move(*inc));
+        }
         else
         {
             break;
@@ -41,6 +57,29 @@ Program Parser::parse() {
         skip_newlines();
     }
 
+    
+    std::vector<Function> included_functions;
+    std::vector<StructDef> included_structs;
+    for (const auto& inc : program_.includes)
+    {
+        Program included = parse_from_file(inc.path);
+        included_structs.insert(included_structs.end(),
+                                std::make_move_iterator(included.structs.begin()),
+                                std::make_move_iterator(included.structs.end()));
+        included_functions.insert(included_functions.end(),
+                                  std::make_move_iterator(included.functions.begin()),
+                                  std::make_move_iterator(included.functions.end()));
+    }
+
+    
+    program_.structs.insert(program_.structs.begin(),
+                            std::make_move_iterator(included_structs.begin()),
+                            std::make_move_iterator(included_structs.end()));
+    program_.functions.insert(program_.functions.begin(),
+                              std::make_move_iterator(included_functions.begin()),
+                              std::make_move_iterator(included_functions.end()));
+
+    
     while (!check(TokenKind::Eof))
     {
         program_.functions.push_back(parse_function());
@@ -55,11 +94,44 @@ Program Parser::parse() {
     return std::move(program_);
 }
 
+Program Parser::parse_from_file(const std::string& path) {
+    std::string resolved = resolve_include_path(path);
+    const std::string source = yuki::read_file(resolved);
+    yuki::Lexer lexer(source);
+    Parser included_parser(lexer.scan());
+    return included_parser.parse();
+}
+
+std::string Parser::resolve_include_path(const std::string& path) {
+    
+    if (path.size() >= 2 && path[1] == ':')
+    {
+        return path;
+    }
+    if (!path.empty() && path[0] == '/')
+    {
+        return path;
+    }
+    
+    fs::path base = fs::current_path();
+    return (base / path).string();
+}
+
 const Token& Parser::peek() const {
+    if (current_ >= tokens_.size())
+    {
+        static const Token eof{TokenKind::Eof, "", 0, 0};
+        return eof;
+    }
     return tokens_[current_];
 }
 
 const Token& Parser::previous() const {
+    if (current_ == 0 || current_ > tokens_.size())
+    {
+        static const Token eof{TokenKind::Eof, "", 0, 0};
+        return eof;
+    }
     return tokens_[current_ - 1];
 }
 
@@ -194,8 +266,12 @@ StmtPtr Parser::parse_statement() {
         return parse_while();
     }
 
+    if (match(TokenKind::Include)){
+        return parse_include();
+    }
+
     if (match(TokenKind::For)){
-        // Look ahead: for-in has 'identifier(s) in ...', numeric for has 'identifier = ...'
+        
         bool is_for_in = false;
         if (check(TokenKind::Identifier))
         {
@@ -336,6 +412,15 @@ StmtPtr Parser::parse_while() {
     consume(TokenKind::End, "expected 'end' to close while loop");
     return at(std::make_unique<WhileStmt>(std::move(condition), std::move(body),
                                           loop_label, body_label, end_label), first);
+}
+
+StmtPtr Parser::parse_include() {
+    const Token& first = previous();
+    consume(TokenKind::LeftParen, "expected '(' after 'include'");
+    std::string path = consume(TokenKind::StringLiteral, "expected string path after 'include('").text;
+    consume(TokenKind::RightParen, "expected ')' after include path");
+    statement_end();
+    return at(std::make_unique<IncludeStmt>(std::move(path)), first);
 }
 
 StmtPtr Parser::parse_for() {

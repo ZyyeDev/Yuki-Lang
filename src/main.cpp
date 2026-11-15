@@ -133,7 +133,7 @@ bool is_command(const std::string& text) {
            text == "--emit-obj" || text == "--emit-bin";
 }
 
-// returns 0 on success, otherwise the exit code the compiler should use
+
 int parse_options(int argc, char** argv, Options& options) {
     int first_flag = 2;
 

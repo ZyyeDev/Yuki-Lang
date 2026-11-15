@@ -710,7 +710,7 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
         const std::string end_val = emit_expr(*for_stmt->end).ir;
         const std::string step_val = emit_expr(*for_stmt->step).ir;
 
-        // init loop variable
+        
         const std::string slot = slot_for(for_stmt->var, Type::I32, Type::I32);
         types_[for_stmt->var] = Type::I32;
         pointee_types_[for_stmt->var] = Type::I32;
@@ -762,7 +762,7 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
         const std::string arr_ptr = next_temp();
         body_ << "  " << arr_ptr << " = bitcast i8* " << ptr_slot << " to i32*\n";
 
-        // loop counter slot
+        
         std::string index_slot;
         bool binds_index = !for_in_stmt->index_var.empty();
         if (binds_index)
@@ -794,7 +794,7 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
 
         if (binds_index)
         {
-            // for i, v in arr: i gets index (already in index_slot), v gets element
+            
             const std::string elem_slot = slot_for(for_in_stmt->index_var, Type::I32, Type::I32);
             types_[for_in_stmt->index_var] = Type::I32;
             pointee_types_[for_in_stmt->index_var] = Type::I32;
@@ -802,7 +802,7 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
         }
         else
         {
-            // for v in arr: v gets element
+            
             const std::string elem_slot = slot_for(for_in_stmt->var, Type::I32, Type::I32);
             types_[for_in_stmt->var] = Type::I32;
             pointee_types_[for_in_stmt->var] = Type::I32;
@@ -1288,14 +1288,14 @@ Value LLVMBackend::emit_module_call(const CallExpr& call) {
                            call.line, call.column);
     }
 
-    // Validate argument count
+    
     if (call.args.size() != mfn->param_types.size())
     {
         throw CompileError("wrong number of arguments for '" + call.module + "." + call.name + "'",
                            call.line, call.column);
     }
 
-    // Emit argument values and type-check
+    
     std::vector<std::string> arg_ir;
     for (std::size_t i = 0; i < call.args.size(); ++i)
     {
@@ -1312,49 +1312,49 @@ Value LLVMBackend::emit_module_call(const CallExpr& call) {
 
     if (call.module == "fs" && call.name == "read")
     {
-        // fs.read(path) -> Str
-        // %file = call i8* @fopen(i8* path, i8* "r")
+        
+        
         const std::string file = next_temp();
         const std::string mode_r = next_temp();
         body_ << "  " << mode_r << " = getelementptr [2 x i8], [2 x i8]* @.yuki_fs_mode_r, i32 0, i32 0\n";
         body_ << "  " << file << " = call i8* @fopen(i8* " << arg_ir[0] << ", i8* " << mode_r << ")\n";
-        // call void @fseek(i8* %file, i64 0, i32 2)
+        
         body_ << "  call void @fseek(i8* " << file << ", i64 0, i32 2)\n";
-        // %size = call i64 @ftell(i8* %file)
+        
         const std::string size = next_temp();
         body_ << "  " << size << " = call i64 @ftell(i8* " << file << ")\n";
-        // call void @rewind(i8* %file)
+        
         body_ << "  call void @rewind(i8* " << file << ")\n";
-        // %buf = call i8* @malloc(i64 %size)
+        
         const std::string buf = next_temp();
         body_ << "  " << buf << " = call i8* @malloc(i64 " << size << ")\n";
-        // call i64 @fread(i8* %buf, i64 1, i64 %size, i8* %file)
+        
         const std::string one = next_temp();
         body_ << "  " << one << " = add i64 0, 1\n";
         body_ << "  call i64 @fread(i8* " << buf << ", i64 1, i64 " << size << ", i8* " << file << ")\n";
-        // call i32 @fclose(i8* %file)
+        
         body_ << "  call i32 @fclose(i8* " << file << ")\n";
         return {buf, false, Type::Str};
     }
 
     if (call.module == "fs" && call.name == "write")
     {
-        // fs.write(path, content) -> i32
+        
         const std::string file = next_temp();
         const std::string mode_w = next_temp();
         body_ << "  " << mode_w << " = getelementptr [2 x i8], [2 x i8]* @.yuki_fs_mode_w, i32 0, i32 0\n";
         body_ << "  " << file << " = call i8* @fopen(i8* " << arg_ir[0] << ", i8* " << mode_w << ")\n";
-        // %len = call i64 @strlen(i8* content)
+        
         const std::string len = next_temp();
         body_ << "  " << len << " = call i64 @strlen(i8* " << arg_ir[1] << ")\n";
-        // %written = call i64 @fwrite(i8* content, i64 1, i64 len, i8* file)
+        
         const std::string written = next_temp();
         const std::string one = next_temp();
         body_ << "  " << one << " = add i64 0, 1\n";
         body_ << "  " << written << " = call i64 @fwrite(i8* " << arg_ir[1] << ", i64 1, i64 " << len << ", i8* " << file << ")\n";
-        // call i32 @fclose(i8* %file)
+        
         body_ << "  call i32 @fclose(i8* " << file << ")\n";
-        // truncate i64 to i32
+        
         const std::string written_i32 = next_temp();
         body_ << "  " << written_i32 << " = trunc i64 " << written << " to i32\n";
         return {written_i32, false, Type::I32};
@@ -1362,7 +1362,7 @@ Value LLVMBackend::emit_module_call(const CallExpr& call) {
 
     if (call.module == "fs" && call.name == "exists")
     {
-        // fs.exists(path) -> Bool
+        
         const std::string file = next_temp();
         const std::string mode_r = next_temp();
         body_ << "  " << mode_r << " = getelementptr [2 x i8], [2 x i8]* @.yuki_fs_mode_r, i32 0, i32 0\n";
@@ -1375,7 +1375,7 @@ Value LLVMBackend::emit_module_call(const CallExpr& call) {
 
     if (call.module == "fs" && call.name == "mkdir")
     {
-        // fs.mkdir(path) -> i32
+        
         const std::string result = next_temp();
         body_ << "  " << result << " = call i32 @mkdir(i8* " << arg_ir[0] << ")\n";
         return {result, false, Type::I32};

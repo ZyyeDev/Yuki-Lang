@@ -292,6 +292,14 @@ struct ForInStmt : Stmt
           end_label(std::move(el)), inc_label(std::move(il)) {}
 };
 
+struct IncludeStmt : Stmt
+{
+    std::string path;
+
+    explicit IncludeStmt(std::string p)
+        : path(std::move(p)) {}
+};
+
 struct DeclStmt : Stmt
 {
     std::string name;
@@ -364,6 +372,7 @@ struct Program
 {
     std::vector<Function> functions;
     std::vector<StructDef> structs;
+    std::vector<IncludeStmt> includes;
 
     Program() = default;
     Program(const Program&) = delete;

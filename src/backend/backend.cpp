@@ -339,6 +339,20 @@ Value LLVMBackend::emit_expr(const Expr& expr) {
         return {std::to_string(integer->value), false};
     }
 
+    if (const auto* boolean = dynamic_cast<const BoolExpr*>(&expr))
+    {
+        std::string text;
+        if (boolean->value)
+        {
+            text = "true";
+        }
+        else
+        {
+            text = "false";
+        }
+        return {text, true};
+    }
+
     if (const auto* name = dynamic_cast<const NameExpr*>(&expr))
     {
         auto it = slots_.find(name->name);
@@ -352,8 +366,34 @@ Value LLVMBackend::emit_expr(const Expr& expr) {
         return {result, false};
     }
 
+    if (const auto* unary = dynamic_cast<const UnaryExpr*>(&expr))
+    {
+        const std::string operand = as_bool(emit_expr(*unary->operand));
+        const std::string result = next_temp();
+        body_ << "  " << result << " = xor i1 " << operand << ", 1\n";
+        return {result, true};
+    }
+
     if (const auto* binary = dynamic_cast<const BinaryExpr*>(&expr))
     {
+        if (binary->op == BinOp::And || binary->op == BinOp::Or)
+        {
+            const std::string left = as_bool(emit_expr(*binary->left));
+            const std::string right = as_bool(emit_expr(*binary->right));
+            const std::string result = next_temp();
+            std::string instruction;
+            if (binary->op == BinOp::And)
+            {
+                instruction = "and";
+            }
+            else
+            {
+                instruction = "or";
+            }
+            body_ << "  " << result << " = " << instruction << " i1 " << left << ", " << right << "\n";
+            return {result, true};
+        }
+
         const std::string left = as_i32(emit_expr(*binary->left));
         const std::string right = as_i32(emit_expr(*binary->right));
 
@@ -372,6 +412,10 @@ Value LLVMBackend::emit_expr(const Expr& expr) {
             case BinOp::Eq: instruction = "icmp eq";  is_comparison = true; break;
             case BinOp::Ne: instruction = "icmp ne";  is_comparison = true; break;
             case BinOp::Mod: instruction = "srem"; break;
+            case BinOp::And:
+            case BinOp::Or:
+                throw CompileError("internal compiler error: logical op handled earlier",
+                                   binary->left->line, binary->left->column);
         }
 
         const std::string result = next_temp();

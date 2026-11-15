@@ -252,8 +252,38 @@ StmtPtr Parser::parse_decl() {
     return at(std::make_unique<DeclStmt>(name, std::move(value), is_const), first);
 }
 
-ExprPtr Parser::parse_expression() {
+ExprPtr Parser::parse_logical_or() {
+    ExprPtr expr = parse_logical_and();
+
+    while (check(TokenKind::Or))
+    {
+        const Token& op_token = peek();
+        ++current_;
+        expr = at(std::make_unique<BinaryExpr>(BinOp::Or, std::move(expr), parse_logical_and()), op_token);
+    }
+
+    return expr;
+}
+
+ExprPtr Parser::parse_logical_and() {
+    ExprPtr expr = parse_logical_not();
+
+    while (check(TokenKind::And))
+    {
+        const Token& op_token = peek();
+        ++current_;
+        expr = at(std::make_unique<BinaryExpr>(BinOp::And, std::move(expr), parse_logical_not()), op_token);
+    }
+
+    return expr;
+}
+
+ExprPtr Parser::parse_logical_not() {
     return parse_comparison();
+}
+
+ExprPtr Parser::parse_expression() {
+    return parse_logical_or();
 }
 
 ExprPtr Parser::parse_comparison() {
@@ -346,6 +376,11 @@ ExprPtr Parser::parse_multiplication() {
 
 ExprPtr Parser::parse_unary() {
     const Token& token = peek();
+    if (match(TokenKind::Bang))
+    {
+        return at(std::make_unique<UnaryExpr>(UnaryOp::Not, parse_unary()), token);
+    }
+
     if (match(TokenKind::Minus))
     {
         auto zero = at(std::make_unique<IntExpr>(0), token);
@@ -374,6 +409,16 @@ ExprPtr Parser::parse_primary() {
             fail(token, "integer literal is outside the supported range");
         }
         return at(std::make_unique<IntExpr>(static_cast<std::int32_t>(value)), token);
+    }
+
+    if (match(TokenKind::True))
+    {
+        return at(std::make_unique<BoolExpr>(true), token);
+    }
+
+    if (match(TokenKind::False))
+    {
+        return at(std::make_unique<BoolExpr>(false), token);
     }
 
     if (match(TokenKind::LeftParen))

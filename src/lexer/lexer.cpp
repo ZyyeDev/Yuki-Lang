@@ -96,6 +96,29 @@ std::vector<Token> Lexer::scan()
             continue;
         }
 
+        if (c == '!')
+        {
+            advance();
+            result.push_back({TokenKind::Bang, "!", start_line, start_column});
+            continue;
+        }
+
+        if (c == '&' && peek_next() == '&')
+        {
+            advance();
+            advance();
+            result.push_back({TokenKind::And, "&&", start_line, start_column});
+            continue;
+        }
+
+        if (c == '|' && peek_next() == '|')
+        {
+            advance();
+            advance();
+            result.push_back({TokenKind::Or, "||", start_line, start_column});
+            continue;
+        }
+
         if (c == '<')
         {
             advance();
@@ -123,6 +146,9 @@ std::vector<Token> Lexer::scan()
             case '/': kind = TokenKind::Slash; break;
             case '%': kind = TokenKind::Modulo; break;
             case '=': kind = TokenKind::Equal; break;
+            case '&': kind = TokenKind::Ampersand; break;
+            case '|': kind = TokenKind::Pipe; break;
+            case '!': kind = TokenKind::Bang; break;
             default:
                 throw CompileError(std::string("unexpected character '") + c + "'",
                                    line_, column_);
@@ -216,6 +242,14 @@ Token Lexer::identifier() {
     else if (text == "const")
     {
         kind = TokenKind::Const;
+    }
+    else if (text == "true")
+    {
+        kind = TokenKind::True;
+    }
+    else if (text == "false")
+    {
+        kind = TokenKind::False;
     }
 
     return {kind, text, line, column};

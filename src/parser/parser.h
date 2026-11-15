@@ -38,6 +38,9 @@ private:
     StmtPtr parse_statement();
 
     ExprPtr parse_expression();
+    ExprPtr parse_logical_or();
+    ExprPtr parse_logical_and();
+    ExprPtr parse_logical_not();
     ExprPtr parse_comparison();
     ExprPtr parse_addition();
     ExprPtr parse_multiplication();

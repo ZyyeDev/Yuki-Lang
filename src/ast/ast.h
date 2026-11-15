@@ -11,7 +11,13 @@ namespace yuki
 enum class BinOp
 {
     Add, Sub, Mul, Div, Mod,
-    Lt, Le, Gt, Ge, Eq, Ne
+    Lt, Le, Gt, Ge, Eq, Ne,
+    And, Or
+};
+
+enum class UnaryOp
+{
+    Not
 };
 
 struct Expr
@@ -28,6 +34,12 @@ struct IntExpr : Expr
     explicit IntExpr(std::int32_t v) : value(v) {}
 };
 
+struct BoolExpr : Expr
+{
+    bool value;
+    explicit BoolExpr(bool v) : value(v) {}
+};
+
 struct NameExpr : Expr
 {
     std::string name;
@@ -42,6 +54,15 @@ struct BinaryExpr : Expr
 
     BinaryExpr(BinOp op, ExprPtr l, ExprPtr r)
         : op(op), left(std::move(l)), right(std::move(r)) {}
+};
+
+struct UnaryExpr : Expr
+{
+    UnaryOp op;
+    ExprPtr operand;
+
+    UnaryExpr(UnaryOp o, ExprPtr operand)
+        : op(o), operand(std::move(operand)) {}
 };
 
 struct CallExpr : Expr

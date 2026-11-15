@@ -523,6 +523,11 @@ ExprPtr Parser::parse_primary() {
         return at(std::make_unique<BoolExpr>(false), token);
     }
 
+    if (match(TokenKind::LeftBracket))
+    {
+        return parse_array_literal();
+    }
+
     if (match(TokenKind::LeftParen))
     {
         ExprPtr expr = parse_expression();
@@ -560,6 +565,21 @@ ExprPtr Parser::parse_primary() {
     }
 
     fail(peek(), "expected an expression");
+}
+
+ExprPtr Parser::parse_array_literal() {
+    std::vector<ExprPtr> elements;
+    
+    if (check(TokenKind::RightBracket)) {
+        return at(std::make_unique<ArrayLiteralExpr>(std::move(elements)), peek());
+    }
+
+    do {
+        elements.push_back(parse_expression());
+    } while (match(TokenKind::Comma));
+
+    consume(TokenKind::RightBracket, "expected ']' after array literal");
+    return at(std::make_unique<ArrayLiteralExpr>(std::move(elements)), peek());
 }
 
 }

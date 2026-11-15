@@ -10,7 +10,8 @@ namespace yuki
 {
 enum class Type
 {
-    I32, I64, F64, Bool, Str, Void
+    I32, I64, F64, Bool, Str, Void,
+    Array
 };
 
 enum class BinOp
@@ -87,6 +88,22 @@ struct CallExpr : Expr
         : name(std::move(n)), args(std::move(a)) {}
 };
 
+struct ArrayLiteralExpr : Expr
+{
+    std::vector<ExprPtr> elements;
+    Type element_type = Type::I32;
+
+    explicit ArrayLiteralExpr(std::vector<ExprPtr> elems)
+        : elements(std::move(elems))
+    {
+        if (!elements.empty())
+        {
+            element_type = elements[0]->type;
+            type = Type::Array;
+        }
+    }
+};
+
 struct ArrayAccessExpr : Expr
 {
     std::string name;
@@ -94,6 +111,16 @@ struct ArrayAccessExpr : Expr
 
     ArrayAccessExpr(std::string n, ExprPtr i)
         : name(std::move(n)), index(std::move(i)) { type = Type::I32; }
+};
+
+struct RangeExpr : Expr
+{
+    ExprPtr start;
+    ExprPtr end;
+    bool inclusive = false;
+
+    RangeExpr(ExprPtr s, ExprPtr e, bool inc)
+        : start(std::move(s)), end(std::move(e)), inclusive(inc) {}
 };
 
 struct Stmt

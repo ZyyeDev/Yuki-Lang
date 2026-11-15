@@ -68,7 +68,7 @@ std::string LLVMBackend::slot_for(const std::string& name, Type type) {
 
     const std::string slot = "%" + name + ".addr";
     allocas_ << "  " << slot << " = alloca " << llvm_type << "\n";
-    if (type == Type::Str)
+    if (type == Type::Str || type == Type::Array)
     {
         allocas_ << "  store i8* null, " << llvm_ptr_type(type) << " " << slot << "\n";
     }
@@ -88,6 +88,7 @@ std::string LLVMBackend::llvm_type_name(Type type) {
         case Type::F64: return "double";
         case Type::Bool: return "i1";
         case Type::Str: return "i8*";
+        case Type::Array: return "i8*";  // array is a pointer to its first element
         case Type::Void: return "void";
     }
     return "i32";
@@ -101,6 +102,7 @@ std::string LLVMBackend::llvm_ptr_type(Type type) {
         case Type::F64: return "double*";
         case Type::Bool: return "i1*";
         case Type::Str: return "i8**";
+        case Type::Array: return "i8**";  // pointer to array pointer
         case Type::Void: return "void*";
     }
     return "i32*";
@@ -521,7 +523,7 @@ Value LLVMBackend::emit_expr(const Expr& expr) {
                 break;
             }
         }
-        if (global_name.empty())
+if (global_name.empty())
         {
             global_name = "@.str" + std::to_string(string_temp_++);
             strings_[global_name] = str->value;
@@ -531,6 +533,39 @@ Value LLVMBackend::emit_expr(const Expr& expr) {
         body_ << "  " << ptr_result << " = bitcast [" << str->value.size() + 1 << " x i8]* " << global_name << " to i8*\n";
         body_ << "  " << result << " = getelementptr i8, i8* " << ptr_result << ", i32 0\n";
         return {result, false, Type::Str};
+    }
+
+    if (const auto* arr_literal = dynamic_cast<const ArrayLiteralExpr*>(&expr))
+    {
+        if (arr_literal->elements.empty())
+        {
+            throw CompileError("array literal must have at least one element to infer type",
+                               arr_literal->line, arr_literal->column);
+        }
+        Type element_type = arr_literal->elements[0]->type;
+        for (const auto& elem : arr_literal->elements)
+        {
+            if (elem->type != element_type)
+            {
+                throw CompileError("array literal elements must all have the same type",
+                                   arr_literal->line, arr_literal->column);
+            }
+        }
+
+        const std::string result = next_temp();
+        const std::string size = std::to_string(arr_literal->elements.size());
+        body_ << "  " << result << " = alloca [" << size << " x " << llvm_type_name(element_type) << "]\n";
+        
+        for (std::size_t i = 0; i < arr_literal->elements.size(); ++i)
+        {
+            const std::string value = emit_expr(*arr_literal->elements[i]).ir;
+            const std::string index = std::to_string(i);
+            const std::string ptr = next_temp();
+            body_ << "  " << ptr << " = getelementptr [" << size << " x " << llvm_type_name(element_type) << "], " << llvm_ptr_type(element_type) << " " << result << ", i32 0, i32 " << index << "\n";
+            body_ << "  store " << llvm_type_name(element_type) << " " << value << ", " << llvm_ptr_type(element_type) << " " << ptr << "\n";
+        }
+        
+        return {result, false, Type::Array};
     }
 
     if (const auto* name = dynamic_cast<const NameExpr*>(&expr))
@@ -547,12 +582,14 @@ Value LLVMBackend::emit_expr(const Expr& expr) {
         return {result, var_type == Type::Bool, var_type};
     }
 
-    if (const auto* array_access = dynamic_cast<const ArrayAccessExpr*>(&expr))
+if (const auto* array_access = dynamic_cast<const ArrayAccessExpr*>(&expr))
     {
         const std::string index = emit_expr(*array_access->index).ir;
-        const std::string slot = slot_for(array_access->name, Type::I32);
+        const std::string slot = slot_for(array_access->name, Type::Array);
+        const std::string ptr_slot = next_temp();
+        body_ << "  " << ptr_slot << " = load i8*, i8** " << slot << "\n";
         const std::string ptr = next_temp();
-        body_ << "  " << ptr << " = getelementptr i32, i32* " << slot << ", i32 " << index << "\n";
+        body_ << "  " << ptr << " = getelementptr i32, i32* " << ptr_slot << ", i32 " << index << "\n";
         const std::string result = next_temp();
         body_ << "  " << result << " = load i32, i32* " << ptr << "\n";
         return {result, false, Type::I32};

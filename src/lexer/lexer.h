@@ -46,6 +46,8 @@ enum class TokenKind
     And,
     Or,
     Concat,
+    Range,
+    DotDot,
     Less,
     LessEqual,
     Greater,
@@ -83,6 +85,7 @@ private:
     bool at_end() const;
     char peek() const;
     char peek_next() const;
+    char peek_next(std::size_t n) const;
     void advance();
 
     Token identifier();

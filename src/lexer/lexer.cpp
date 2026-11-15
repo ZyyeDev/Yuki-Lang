@@ -155,9 +155,19 @@ std::vector<Token> Lexer::scan()
 
         if (c == '.' && peek_next() == '.')
         {
-            advance();
-            advance();
-            result.push_back({TokenKind::Concat, "..", start_line, start_column});
+            if (peek_next(2) == '=')
+            {
+                advance();
+                advance();
+                advance();
+                result.push_back({TokenKind::Range, "...", start_line, start_column});
+            }
+            else
+            {
+                advance();
+                advance();
+                result.push_back({TokenKind::Concat, "..", start_line, start_column});
+            }
             continue;
         }
 
@@ -205,11 +215,15 @@ char Lexer::peek() const {
 }
 
 char Lexer::peek_next() const {
-    if (pos_ + 1 >= source_.size())
+    return peek_next(1);
+}
+
+char Lexer::peek_next(std::size_t n) const {
+    if (pos_ + n >= source_.size())
     {
         return '\0';
     }
-    return source_[pos_ + 1];
+    return source_[pos_ + n];
 }
 
 void Lexer::advance() {

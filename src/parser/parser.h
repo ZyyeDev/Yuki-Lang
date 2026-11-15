@@ -53,6 +53,8 @@ private:
     StmtPtr parse_decl();
     StmtPtr parse_array_decl();
     ExprPtr parse_array_access();
+    ExprPtr parse_array_literal();
+    ExprPtr parse_range();
 };
 
 }

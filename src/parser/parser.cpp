@@ -570,7 +570,12 @@ ExprPtr Parser::parse_primary() {
             } while (match(TokenKind::Comma));
         }
         consume(TokenKind::RightParen, "expected ')' after call arguments");
-        return at(std::make_unique<CallExpr>(name, std::move(args)), token);
+        auto call = std::make_unique<CallExpr>(name, std::move(args));
+        if (name == "input")
+        {
+            call->type = Type::Str;
+        }
+        return at(std::move(call), token);
     }
 
     fail(peek(), "expected an expression");

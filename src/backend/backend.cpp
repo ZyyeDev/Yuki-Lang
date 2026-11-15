@@ -13,7 +13,7 @@ namespace yuki
 LLVMBackend::LLVMBackend(const Program& program) : program_(program) {
     for (const auto& function : program_.functions)
     {
-        if (function.name == "print" || function.name == "printf")
+        if (function.name == "print" || function.name == "printf" || function.name == "input")
         {
             throw CompileError("'" + function.name + "' is a reserved name", function.line, 1);
         }
@@ -38,11 +38,17 @@ std::string LLVMBackend::generate_ir() {
     }
 
     out << "\n@.yuki_fmt_i32 = private unnamed_addr constant [4 x i8] c\"%d\\0A\\00\"\n";
+    out << "@.yuki_fmt_i64 = private unnamed_addr constant [6 x i8] c\"%lld\\0A\\00\"\n";
+    out << "@.yuki_fmt_f64 = private unnamed_addr constant [4 x i8] c\"%f\\0A\\00\"\n";
     out << "@.yuki_fmt_str = private unnamed_addr constant [4 x i8] c\"%s\\0A\\00\"\n";
     out << "declare i32 @printf(i8*, ...)\n";
     out << "declare i64 @strlen(i8*)\n";
     out << "declare i8* @malloc(i64)\n";
     out << "declare i32 @sprintf(i8*, i8*, ...)\n";
+    out << "declare i8* @fgets(i8*, i32, i8*)\n";
+    out << "@.stdin = external global i8*\n";
+    out << "@.yuki_fmt_input = private unnamed_addr constant [3 x i8] c\"%s\\00\"\n";
+    out << "declare i32 @scanf(i8*, ...)\n";
     out << "@.yuki_fmt_cat = private unnamed_addr constant [5 x i8] c\"%s%s\\00\"\n\n";
 
     for (const auto& function : program_.functions)
@@ -404,6 +410,16 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
                     body_ << "  call i32 (i8*, ...) @printf("
                           << "i8* bitcast ([4 x i8]* @.yuki_fmt_i32 to i8*), i32 " << print_value << ")\n";
                 }
+                else if (arg_type == Type::I64)
+                {
+                    body_ << "  call i32 (i8*, ...) @printf("
+                          << "i8* bitcast ([6 x i8]* @.yuki_fmt_i64 to i8*), i64 " << arg_value.ir << ")\n";
+                }
+                else if (arg_type == Type::F64)
+                {
+                    body_ << "  call i32 (i8*, ...) @printf("
+                          << "i8* bitcast ([4 x i8]* @.yuki_fmt_f64 to i8*), double " << arg_value.ir << ")\n";
+                }
                 else if (arg_type == Type::Str)
                 {
                     body_ << "  call i32 (i8*, ...) @printf("
@@ -737,6 +753,20 @@ if (binary->op == BinOp::Concat)
 
     if (const auto* call = dynamic_cast<const CallExpr*>(&expr))
     {
+        if (call->name == "input")
+        {
+            if (call->args.size() != 0)
+            {
+                throw CompileError("input expects no arguments",
+                                   call->line, call->column);
+            }
+            const std::string buf = next_temp();
+            const std::string buf_ptr = next_temp();
+            body_ << "  " << buf << " = alloca [1024 x i8]\n";
+            body_ << "  " << buf_ptr << " = getelementptr [1024 x i8], [1024 x i8]* " << buf << ", i32 0, i32 0\n";
+            body_ << "  call i32 (i8*, ...) @scanf(i8* bitcast ([3 x i8]* @.yuki_fmt_input to i8*), i8* " << buf_ptr << ")\n";
+            return {buf_ptr, false, Type::Str};
+        }
         if (call->name == "print")
         {
             throw CompileError("print cannot be used as an expression",

@@ -1,0 +1,8 @@
+function main() -> i32
+    var arr[5]
+    arr[0] = 42
+    arr[1] = 17
+    print(arr[0])
+    print(arr[1])
+    return 0
+end

@@ -8,6 +8,11 @@
 
 namespace yuki
 {
+enum class Type
+{
+    I32, I64, F64, Bool, Str, Void
+};
+
 enum class BinOp
 {
     Add, Sub, Mul, Div, Mod,
@@ -24,6 +29,7 @@ struct Expr
 {
     int line = 0;
     int column = 0;
+    Type type = Type::I32;
     virtual ~Expr() = default;
 };
 using ExprPtr = std::unique_ptr<Expr>;
@@ -31,19 +37,25 @@ using ExprPtr = std::unique_ptr<Expr>;
 struct IntExpr : Expr
 {
     std::int32_t value;
-    explicit IntExpr(std::int32_t v) : value(v) {}
+    explicit IntExpr(std::int32_t v) : value(v) { type = Type::I32; }
 };
 
 struct BoolExpr : Expr
 {
     bool value;
-    explicit BoolExpr(bool v) : value(v) {}
+    explicit BoolExpr(bool v) : value(v) { type = Type::Bool; }
+};
+
+struct StringExpr : Expr
+{
+    std::string value;
+    explicit StringExpr(std::string v) : value(std::move(v)) { type = Type::Str; }
 };
 
 struct NameExpr : Expr
 {
     std::string name;
-    explicit NameExpr(std::string n) : name(std::move(n)) {}
+    explicit NameExpr(std::string n) : name(std::move(n)) { type = Type::I32; }
 };
 
 struct BinaryExpr : Expr
@@ -62,7 +74,7 @@ struct UnaryExpr : Expr
     ExprPtr operand;
 
     UnaryExpr(UnaryOp o, ExprPtr operand)
-        : op(o), operand(std::move(operand)) {}
+        : op(o), operand(std::move(operand)) { type = Type::Bool; }
 };
 
 struct CallExpr : Expr
@@ -72,6 +84,15 @@ struct CallExpr : Expr
 
     CallExpr(std::string n, std::vector<ExprPtr> a)
         : name(std::move(n)), args(std::move(a)) {}
+};
+
+struct ArrayAccessExpr : Expr
+{
+    std::string name;
+    ExprPtr index;
+
+    ArrayAccessExpr(std::string n, ExprPtr i)
+        : name(std::move(n)), index(std::move(i)) { type = Type::I32; }
 };
 
 struct Stmt
@@ -95,6 +116,16 @@ struct AssignStmt : Stmt
 
     AssignStmt(std::string n, ExprPtr v)
         : name(std::move(n)), value(std::move(v)) {}
+};
+
+struct ArrayAssignStmt : Stmt
+{
+    std::string name;
+    ExprPtr index;
+    ExprPtr value;
+
+    ArrayAssignStmt(std::string n, ExprPtr i, ExprPtr v)
+        : name(std::move(n)), index(std::move(i)), value(std::move(v)) {}
 };
 
 struct ExprStmt : Stmt
@@ -125,18 +156,29 @@ struct WhileStmt : Stmt
 struct DeclStmt : Stmt
 {
     std::string name;
+    Type type;
     ExprPtr value;
     bool is_const;
 
-    DeclStmt(std::string n, ExprPtr v, bool c)
-        : name(std::move(n)), value(std::move(v)), is_const(c) {}
+    DeclStmt(std::string n, Type t, ExprPtr v, bool c)
+        : name(std::move(n)), type(t), value(std::move(v)), is_const(c) {}
+};
+
+struct ArrayDeclStmt : Stmt
+{
+    std::string name;
+    std::int32_t size;
+    bool is_const;
+
+    ArrayDeclStmt(std::string n, std::int32_t s, bool c)
+        : name(std::move(n)), size(s), is_const(c) {}
 };
 
 struct Function
 {
     std::string name;
-    std::vector<std::string> parameters;
-    std::string return_type;
+    std::vector<std::pair<std::string, Type>> parameters;
+    Type return_type = Type::Void;
     std::vector<StmtPtr> body;
     int line = 1;
 };
@@ -147,3 +189,4 @@ struct Program
 };
 
 }
+

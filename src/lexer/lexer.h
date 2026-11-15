@@ -18,6 +18,10 @@ enum class TokenKind
     End,
     Void,
     I32,
+    I64,
+    F64,
+    Bool,
+    String,
     If,
     Else,
     While,
@@ -25,6 +29,8 @@ enum class TokenKind
     Const,
     LeftParen,
     RightParen,
+    LeftBracket,
+    RightBracket,
     Colon,
     Comma,
     Arrow,
@@ -47,6 +53,7 @@ enum class TokenKind
     NotEqual,
     True,
     False,
+    StringLiteral,
     Newline,
     Eof
 };

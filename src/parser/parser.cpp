@@ -105,30 +105,31 @@ Function Parser::parse_function() {
     {
         do
         {
-            function.parameters.push_back(
-                consume(TokenKind::Identifier, "expected parameter name").text);
+            const std::string& param_name = consume(TokenKind::Identifier, "expected parameter name").text;
             consume(TokenKind::Colon, "expected ':' after parameter name");
-            if (!match(TokenKind::I32))
-            {
-                fail(peek(), "only i32 parameters are supported");
-            }
+            Type param_type = Type::I32;
+            if (match(TokenKind::I32)) param_type = Type::I32;
+            else if (match(TokenKind::I64)) param_type = Type::I64;
+            else if (match(TokenKind::F64)) param_type = Type::F64;
+            else if (match(TokenKind::Bool)) param_type = Type::Bool;
+            else if (match(TokenKind::String)) param_type = Type::Str;
+            else fail(peek(), "expected parameter type");
+            function.parameters.push_back({param_name, param_type});
         } while (match(TokenKind::Comma));
     }
 
     consume(TokenKind::RightParen, "expected ')' after parameters");
-    consume(TokenKind::Arrow, "function return types are required; expected '->'");
 
-    if (match(TokenKind::I32))
+    bool has_return_type = match(TokenKind::Arrow);
+    if (has_return_type)
     {
-        function.return_type = "i32";
-    }
-    else if (match(TokenKind::Void))
-    {
-        function.return_type = "void";
-    }
-    else
-    {
-        fail(peek(), "expected return type 'i32' or 'void'");
+        if (match(TokenKind::I32)) function.return_type = Type::I32;
+        else if (match(TokenKind::I64)) function.return_type = Type::I64;
+        else if (match(TokenKind::F64)) function.return_type = Type::F64;
+        else if (match(TokenKind::Bool)) function.return_type = Type::Bool;
+        else if (match(TokenKind::String)) function.return_type = Type::Str;
+        else if (match(TokenKind::Void)) function.return_type = Type::Void;
+        else fail(peek(), "expected return type");
     }
 
     statement_end();
@@ -145,6 +146,22 @@ Function Parser::parse_function() {
     }
 
     consume(TokenKind::End, "expected 'end' to close function");
+
+    if (!has_return_type)
+    {
+        for (const auto& stmt : function.body)
+        {
+            if (const auto* ret = dynamic_cast<const ReturnStmt*>(stmt.get()))
+            {
+                if (ret->value)
+                {
+                    function.return_type = ret->value->type;
+                    break;
+                }
+            }
+        }
+    }
+
     return function;
 }
 
@@ -168,15 +185,32 @@ StmtPtr Parser::parse_statement() {
     }
 
     if (check(TokenKind::Var) || check(TokenKind::Const)){
+        if (current_ + 2 < tokens_.size() &&
+            tokens_[current_ + 1].kind == TokenKind::Identifier &&
+            tokens_[current_ + 2].kind == TokenKind::LeftBracket)
+        {
+            return parse_array_decl();
+        }
         return parse_decl();
     }
 
     if (check(TokenKind::Identifier) &&
-        current_ + 1 < tokens_.size() &&
-        tokens_[current_ + 1].kind == TokenKind::Equal){
-        std::string name = tokens_[current_++].text;
-        ++current_;
-        return at(std::make_unique<AssignStmt>(name, parse_expression()), first);
+        current_ + 1 < tokens_.size()){
+        std::string name = tokens_[current_].text;
+        if (tokens_[current_ + 1].kind == TokenKind::Equal){
+            ++current_;
+            ++current_;
+            return at(std::make_unique<AssignStmt>(name, parse_expression()), first);
+        }
+        if (tokens_[current_ + 1].kind == TokenKind::LeftBracket){
+            ++current_;
+            consume(TokenKind::LeftBracket, "expected '['");
+            ExprPtr index = parse_expression();
+            consume(TokenKind::RightBracket, "expected ']'");
+            consume(TokenKind::Equal, "expected '=' after array index");
+            ExprPtr value = parse_expression();
+            return at(std::make_unique<ArrayAssignStmt>(name, std::move(index), std::move(value)), first);
+        }
     }
 
     return at(std::make_unique<ExprStmt>(parse_expression()), first);
@@ -247,9 +281,51 @@ StmtPtr Parser::parse_decl() {
     bool is_const = match(TokenKind::Const);
     match(TokenKind::Var);
     std::string name = consume(TokenKind::Identifier, "expected variable name").text;
+    Type type = Type::I32;
+    bool has_type = false;
+    if (match(TokenKind::Colon))
+    {
+        has_type = true;
+        if (match(TokenKind::I32)) type = Type::I32;
+        else if (match(TokenKind::I64)) type = Type::I64;
+        else if (match(TokenKind::F64)) type = Type::F64;
+        else if (match(TokenKind::Bool)) type = Type::Bool;
+        else if (match(TokenKind::String)) type = Type::Str;
+        else fail(peek(), "expected type");
+    }
     consume(TokenKind::Equal, "expected '=' after variable name");
     ExprPtr value = parse_expression();
-    return at(std::make_unique<DeclStmt>(name, std::move(value), is_const), first);
+    if (!has_type)
+    {
+        type = value->type;
+    }
+    return at(std::make_unique<DeclStmt>(name, type, std::move(value), is_const), first);
+}
+
+StmtPtr Parser::parse_array_decl() {
+    const Token& first = peek();
+    bool is_const = match(TokenKind::Const);
+    match(TokenKind::Var);
+    std::string name = consume(TokenKind::Identifier, "expected array name").text;
+    consume(TokenKind::LeftBracket, "expected '[' after array name");
+    ExprPtr size_expr = parse_expression();
+    consume(TokenKind::RightBracket, "expected ']' after array size");
+    auto* int_expr = dynamic_cast<const IntExpr*>(size_expr.get());
+    if (!int_expr)
+    {
+        fail(peek(), "array size must be an integer literal");
+    }
+    std::int32_t size = int_expr->value;
+    return at(std::make_unique<ArrayDeclStmt>(name, size, is_const), first);
+}
+
+ExprPtr Parser::parse_array_access() {
+    const Token& token = peek();
+    std::string name = consume(TokenKind::Identifier, "expected array name").text;
+    consume(TokenKind::LeftBracket, "expected '[' after array name");
+    ExprPtr index = parse_expression();
+    consume(TokenKind::RightBracket, "expected ']' after index");
+    return at(std::make_unique<ArrayAccessExpr>(name, std::move(index)), token);
 }
 
 ExprPtr Parser::parse_logical_or() {
@@ -393,6 +469,11 @@ ExprPtr Parser::parse_unary() {
 ExprPtr Parser::parse_primary() {
     const Token& token = peek();
 
+    if (match(TokenKind::StringLiteral))
+    {
+        return at(std::make_unique<StringExpr>(token.text), token);
+    }
+
     if (match(TokenKind::Number))
     {
         long long value = 0;
@@ -432,6 +513,14 @@ ExprPtr Parser::parse_primary() {
     {
         std::string name = token.text;
 
+        if (check(TokenKind::LeftBracket))
+        {
+            consume(TokenKind::LeftBracket, "expected '['");
+            ExprPtr index = parse_expression();
+            consume(TokenKind::RightBracket, "expected ']'");
+            return at(std::make_unique<ArrayAccessExpr>(name, std::move(index)), token);
+        }
+
         if (!match(TokenKind::LeftParen))
         {
             return at(std::make_unique<NameExpr>(name), token);
@@ -453,3 +542,4 @@ ExprPtr Parser::parse_primary() {
 }
 
 }
+

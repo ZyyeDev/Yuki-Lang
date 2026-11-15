@@ -1,0 +1,14 @@
+function add(a: i32, b: i32) -> i32
+    return a + b
+end
+
+function main()
+    var x = 10
+    const y = true
+    var name = "hello world"
+    print(x)
+    print(y)
+    print(name)
+    var result = add(3, 4)
+    print(result)
+end

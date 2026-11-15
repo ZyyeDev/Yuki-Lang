@@ -133,11 +133,33 @@ std::vector<Token> Lexer::scan()
             continue;
         }
 
+        if (c == '"')
+        {
+            const int start_line = line_;
+            const int start_column = column_;
+            std::string text;
+            advance();
+            while (!at_end() && peek() != '"')
+            {
+                text += peek();
+                advance();
+            }
+            if (at_end())
+            {
+                throw CompileError("unterminated string literal", start_line, start_column);
+            }
+            advance();
+            result.push_back({TokenKind::StringLiteral, text, start_line, start_column});
+            continue;
+        }
+
         TokenKind kind;
         switch (c)
         {
             case '(': kind = TokenKind::LeftParen; break;
             case ')': kind = TokenKind::RightParen; break;
+            case '[': kind = TokenKind::LeftBracket; break;
+            case ']': kind = TokenKind::RightBracket; break;
             case ':': kind = TokenKind::Colon; break;
             case ',': kind = TokenKind::Comma; break;
             case '+': kind = TokenKind::Plus; break;
@@ -154,7 +176,7 @@ std::vector<Token> Lexer::scan()
                                    line_, column_);
         }
 
-        result.push_back({kind, std::string(1, c), start_line, start_column});
+        result.push_back({kind, std::string(1, c), line_, column_});
         advance();
     }
 
@@ -222,6 +244,22 @@ Token Lexer::identifier() {
     else if (text == "i32")
     {
         kind = TokenKind::I32;
+    }
+    else if (text == "i64")
+    {
+        kind = TokenKind::I64;
+    }
+    else if (text == "f64")
+    {
+        kind = TokenKind::F64;
+    }
+    else if (text == "bool")
+    {
+        kind = TokenKind::Bool;
+    }
+    else if (text == "string")
+    {
+        kind = TokenKind::String;
     }
     else if (text == "if")
     {

@@ -50,6 +50,8 @@ private:
     StmtPtr parse_if();
     StmtPtr parse_while();
     StmtPtr parse_decl();
+    StmtPtr parse_array_decl();
+    ExprPtr parse_array_access();
 };
 
 }

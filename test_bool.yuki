@@ -1,8 +1,0 @@
-function main() -> i32
-    const x = 5
-    const y = 10
-    print(x < y && y > 0)
-    print(!(x == y))
-    print(x > y || y > 0)
-    return 0
-end

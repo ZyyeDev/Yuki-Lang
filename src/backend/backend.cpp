@@ -45,6 +45,8 @@ Module net_module()
         {"send", {Type::I32, Type::Str, Type::I64, Type::I32}, Type::I64, "net_send"},
         {"recv", {Type::I32, Type::Str, Type::I64, Type::I32}, Type::I64, "net_recv"},
         {"close", {Type::I32}, Type::I32, "net_close"},
+        {"http_get", {Type::Str}, Type::Str, "net_http_get"},
+        {"http_post", {Type::Str, Type::Str}, Type::Str, "net_http_post"},
     };
     return m;
 }
@@ -158,6 +160,8 @@ std::string LLVMBackend::generate_ir() {
     out << "declare i64 @send(i32, i8*, i64, i32)\n";
     out << "declare i64 @recv(i32, i8*, i64, i32)\n";
     out << "declare i32 @closesocket(i32)\n";
+    out << "declare i8* @net_http_get(i8*)\n";
+    out << "declare i8* @net_http_post(i8*, i8*)\n";
     out << "declare i8* @fopen(i8*, i8*)\n";
     out << "declare i32 @fclose(i8*)\n";
     out << "declare i64 @fread(i8*, i64, i64, i8*)\n";
@@ -1572,6 +1576,18 @@ Value LLVMBackend::emit_module_call(const CallExpr& call) {
     {
         body_ << "  " << result << " = call i32 @closesocket(i32 " << arg_ir[0] << ")\n";
         return {result, false, Type::I32};
+    }
+
+    if (call.module == "net" && call.name == "http_get")
+    {
+        body_ << "  " << result << " = call i8* @net_http_get(i8* " << arg_ir[0] << ")\n";
+        return {result, false, Type::Str};
+    }
+
+    if (call.module == "net" && call.name == "http_post")
+    {
+        body_ << "  " << result << " = call i8* @net_http_post(i8* " << arg_ir[0] << ", i8* " << arg_ir[1] << ")\n";
+        return {result, false, Type::Str};
     }
 
     throw CompileError("unsupported module function '" + call.module + "." + call.name + "'",

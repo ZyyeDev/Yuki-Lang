@@ -18,6 +18,7 @@ Module fs_module()
         {"read", {Type::Str}, Type::Str, "fs_read"},
         {"write", {Type::Str, Type::Str}, Type::I32, "fs_write"},
         {"exists", {Type::Str}, Type::Bool, "fs_exists"},
+        {"mkdir", {Type::Str}, Type::I32, "fs_mkdir"},
     };
     return m;
 }
@@ -127,6 +128,7 @@ std::string LLVMBackend::generate_ir() {
     out << "declare i32 @fseek(i8*, i64, i32)\n";
     out << "declare i64 @ftell(i8*)\n";
     out << "declare void @rewind(i8*)\n";
+    out << "declare i32 @mkdir(i8*)\n";
     out << "declare double @sqrt(double)\n";
     out << "declare i32 @abs(i32)\n";
     out << "declare double @pow(double, double)\n";
@@ -954,9 +956,16 @@ Value LLVMBackend::emit_module_call(const CallExpr& call) {
         body_ << "  " << file << " = call i8* @fopen(i8* " << arg_ir[0] << ", i8* " << mode_r << ")\n";
         const std::string exists = next_temp();
         body_ << "  " << exists << " = icmp ne i8* " << file << ", null\n";
-        // close if not null (simplified: just close always; fclose(null) is safe)
         body_ << "  call i32 @fclose(i8* " << file << ")\n";
         return {exists, true, Type::Bool};
+    }
+
+    if (call.module == "fs" && call.name == "mkdir")
+    {
+        // fs.mkdir(path) -> i32
+        const std::string result = next_temp();
+        body_ << "  " << result << " = call i32 @mkdir(i8* " << arg_ir[0] << ")\n";
+        return {result, false, Type::I32};
     }
 
     if (call.module == "math" && call.name == "sqrt")

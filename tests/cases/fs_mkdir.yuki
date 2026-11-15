@@ -1,0 +1,5 @@
+function main() -> i32
+    var ok = fs.mkdir("/testDir")
+    print(ok)
+    return 0
+end

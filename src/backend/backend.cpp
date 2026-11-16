@@ -145,7 +145,6 @@ std::string LLVMBackend::generate_ir() {
             << value << "\\00\"\n";
     }
 
-    // ngl looking at this, i kinda think this was a bid idea
     out << "\n@.yuki_fmt_i32 = private unnamed_addr constant [4 x i8] c\"%d\\0A\\00\"\n";
     out << "@.yuki_fmt_i64 = private unnamed_addr constant [6 x i8] c\"%lld\\0A\\00\"\n";
     out << "@.yuki_fmt_f64 = private unnamed_addr constant [4 x i8] c\"%f\\0A\\00\"\n";
@@ -187,6 +186,21 @@ std::string LLVMBackend::generate_ir() {
     out << "@.yuki_fmt_tostring = private unnamed_addr constant [3 x i8] c\"%d\\00\"\n\n";
 
     emit_struct_types(out);
+
+    for (const auto& ext : program_.externs)
+    {
+        out << "declare " << llvm_type_name(ext.return_type, Type::I32, ext.struct_name) << " @" << ext.name << "(";
+        for (std::size_t i = 0; i < ext.parameters.size(); ++i)
+        {
+            if (i)
+            {
+                out << ", ";
+            }
+            out << llvm_type_name(ext.parameters[i].type, Type::I32, ext.parameters[i].struct_name);
+        }
+        out << ")\n";
+    }
+    out << "\n";
 
     for (const auto& function : program_.functions)
     {
@@ -923,6 +937,58 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
 }
 
 Value LLVMBackend::emit_call(const CallExpr& call, bool as_statement) {
+    for (const auto& ext : program_.externs)
+    {
+        if (ext.name == call.name)
+        {
+            if (call.args.size() != ext.parameters.size())
+            {
+                throw CompileError("wrong number of arguments for '" + call.name + "'",
+                                   call.line, call.column);
+            }
+            const bool is_void = ext.return_type == Type::Void;
+            if (is_void && !as_statement)
+            {
+                throw CompileError("void function '" + call.name + "' cannot be used as an expression",
+                                   call.line, call.column);
+            }
+
+            std::vector<std::string> args;
+            for (std::size_t i = 0; i < call.args.size(); ++i)
+            {
+                Value arg_value = emit_expr(*call.args[i]);
+                if (arg_value.type != ext.parameters[i].type)
+                {
+                    throw CompileError("type mismatch in call argument", call.line, call.column);
+                }
+                args.push_back(arg_value.ir);
+            }
+
+            std::string result;
+            body_ << "  ";
+            if (!is_void)
+            {
+                result = next_temp();
+                body_ << "  " << result << " = ";
+                body_ << "call " << llvm_type_name(ext.return_type, Type::I32, ext.struct_name) << " @" << call.name << "(";
+            }
+            else
+            {
+                body_ << "call void @" << call.name << "(";
+            }
+            for (std::size_t i = 0; i < args.size(); ++i)
+            {
+                if (i)
+                {
+                    body_ << ", ";
+                }
+                body_ << llvm_type_name(ext.parameters[i].type, Type::I32, ext.parameters[i].struct_name) << " " << args[i];
+            }
+            body_ << ")\n";
+            return {result, ext.return_type == Type::Bool, ext.return_type};
+        }
+    }
+
     auto it = functions_.find(call.name);
     if (it == functions_.end())
     {

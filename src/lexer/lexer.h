@@ -69,6 +69,7 @@ enum class TokenKind
     Continue,
     In,
     Include,
+    Extern,
     Try,
     Catch,
     Throw,

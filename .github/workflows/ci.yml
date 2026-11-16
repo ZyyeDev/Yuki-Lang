@@ -12,17 +12,35 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ ubuntu-latest, windows-latest ]
+        os: [ ubuntu-latest, windows-latest, macos-latest ]
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: Configure CMake
+      - name: Install LLVM/clang (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y clang
+
+      - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 
-      - name: Build
+      - name: Build compiler
         run: cmake --build build --config Release
 
-      - name: Run tests
-        if: runner.os == 'Linux'
+      - name: Run test suite
+        if: runner.os != 'Windows'
         run: tests/run_tests.sh build/yukic
+
+      - name: Compile & run example
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          build/yukic build examples/fib.yuki -o fib
+          ./fib
+
+      - name: Compile & run example (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          build/Release/yukic.exe build examples/fib.yuki -o fib.exe
+          ./fib.exe

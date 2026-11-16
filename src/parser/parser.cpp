@@ -50,6 +50,16 @@ Program Parser::parse() {
             }
             program_.includes.push_back(std::move(*inc));
         }
+        else if (match(TokenKind::Extern))
+        {
+            auto extern_ptr = parse_extern();
+            auto* ext = dynamic_cast<ExternFuncDecl*>(extern_ptr.get());
+            if (!ext)
+            {
+                fail(peek(), "expected extern declaration");
+            }
+            program_.externs.push_back(std::move(*ext));
+        }
         else
         {
             break;
@@ -278,6 +288,10 @@ StmtPtr Parser::parse_statement() {
         return parse_throw();
     }
 
+    if (match(TokenKind::Extern)){
+        return parse_extern();
+    }
+
     if (match(TokenKind::For)){
         
         bool is_for_in = false;
@@ -471,6 +485,32 @@ StmtPtr Parser::parse_throw() {
     const Token& first = previous();
     ExprPtr value = parse_expression();
     return at(std::make_unique<ThrowStmt>(std::move(value)), first);
+}
+
+StmtPtr Parser::parse_extern() {
+    const Token& first = previous();
+    std::string name = consume(TokenKind::Identifier, "expected function name after 'extern'").text;
+    consume(TokenKind::LeftParen, "expected '(' after extern function name");
+    std::vector<Function::Parameter> params;
+    if (!check(TokenKind::RightParen))
+    {
+        do
+        {
+            std::string param_name = consume(TokenKind::Identifier, "expected parameter name").text;
+            consume(TokenKind::Colon, "expected ':' after parameter name");
+            Type param_pointee = Type::I32;
+            std::string param_struct_name;
+            Type param_type = parse_type(param_pointee, param_struct_name);
+            params.push_back(Function::Parameter{param_name, param_type, param_pointee, param_struct_name});
+        } while (match(TokenKind::Comma));
+    }
+    consume(TokenKind::RightParen, "expected ')' after parameters");
+    consume(TokenKind::Colon, "expected ':' after parameters");
+    Type return_pointee = Type::I32;
+    std::string return_struct_name;
+    Type return_type = parse_type(return_pointee, return_struct_name);
+    statement_end();
+    return at(std::make_unique<ExternFuncDecl>(name, std::move(params), return_type, return_struct_name), first);
 }
 
 StmtPtr Parser::parse_for() {

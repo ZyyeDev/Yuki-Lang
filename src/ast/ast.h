@@ -379,6 +379,17 @@ struct Function
     Function& operator=(Function&&) = default;
 };
 
+struct ExternFuncDecl : Stmt
+{
+    std::string name;
+    std::vector<Function::Parameter> parameters;
+    Type return_type = Type::Void;
+    std::string struct_name;
+
+    ExternFuncDecl(std::string n, std::vector<Function::Parameter> p, Type t, std::string s)
+        : name(std::move(n)), parameters(std::move(p)), return_type(t), struct_name(std::move(s)) {}
+};
+
 struct StructField
 {
     std::string name;
@@ -397,6 +408,7 @@ struct Program
     std::vector<Function> functions;
     std::vector<StructDef> structs;
     std::vector<IncludeStmt> includes;
+    std::vector<ExternFuncDecl> externs;
 
     Program() = default;
     Program(const Program&) = delete;

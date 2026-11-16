@@ -356,6 +356,10 @@ Token Lexer::identifier() {
     {
         kind = TokenKind::Include;
     }
+    else if (text == "extern")
+    {
+        kind = TokenKind::Extern;
+    }
     else if (text == "try")
     {
         kind = TokenKind::Try;

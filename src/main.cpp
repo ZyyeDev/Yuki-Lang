@@ -16,6 +16,7 @@
 #endif
 
 namespace fs = std::filesystem;
+using yuki::CompileError;
 
 namespace
 {
@@ -100,7 +101,9 @@ void build_object(const std::string& input, const std::string& object) {
 
     if (run_shell("clang -c " + shell_quote(ir_file.path) + " -o " + shell_quote(object)) != 0)
     {
-        throw std::runtime_error("clang failed to compile the generated IR (is clang installed?)");
+        throw CompileError("clang failed to compile the generated IR "
+                           "(is clang installed and on PATH?)",
+                           1, 1);
     }
 }
 
@@ -108,9 +111,16 @@ void build_executable(const std::string& input, const std::string& output) {
     TempFile object(output + ".o");
     build_object(input, object.path);
 
-    if (run_shell("clang " + shell_quote(object.path) + " -o " + shell_quote(output)) != 0)
+    std::string link_cmd = "clang " + shell_quote(object.path) + " -o " + shell_quote(output);
+
+#ifdef _WIN32
+    link_cmd += " -luser32 -lkernel32 -lmsvcrt";
+#endif
+
+    if (run_shell(link_cmd) != 0)
     {
-        throw std::runtime_error("clang failed to link the executable (is clang installed?)");
+        throw CompileError("clang failed to link the executable (is clang installed?)",
+                           1, 1);
     }
 }
 

@@ -236,7 +236,14 @@ std::string LLVMBackend::slot_for(const std::string& name, Type type, Type point
     }
     else
     {
-        allocas_ << "  store " << llvm_type << " 0, " << llvm_ptr_type(type, pointee, struct_name) << " " << slot << "\n";
+        if (type == Type::F64)
+        {
+            allocas_ << "  store " << llvm_type << " 0.0, " << llvm_ptr_type(type, pointee, struct_name) << " " << slot << "\n";
+        }
+        else
+        {
+            allocas_ << "  store " << llvm_type << " 0, " << llvm_ptr_type(type, pointee, struct_name) << " " << slot << "\n";
+        }
     }
     slots_[name] = slot;
     return slot;
@@ -526,11 +533,76 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
 
     if (const auto* decl = dynamic_cast<const DeclStmt*>(&statement)){
         Value value = emit_expr(*decl->value);
-        types_[decl->name] = value.type;
-        pointee_types_[decl->name] = value.pointee;
-        struct_names_[decl->name] = value.struct_name;
-        const std::string slot = slot_for(decl->name, value.type, value.pointee);
-        body_ << "  store " << llvm_type_name(value.type, value.pointee, value.struct_name) << " " << value.ir << ", " << llvm_ptr_type(value.type, value.pointee, value.struct_name) << " " << slot << "\n";
+        types_[decl->name] = decl->type;
+        pointee_types_[decl->name] = decl->pointee;
+        struct_names_[decl->name] = decl->struct_name;
+        const std::string slot = slot_for(decl->name, decl->type, decl->pointee);
+
+        std::string store_val = value.ir;
+        Type store_type = value.type;
+        if (value.type != decl->type)
+        {
+            std::string coerced = next_temp();
+            bool coerced_ok = false;
+            if (decl->type == Type::I64 && value.type == Type::I32)
+            {
+                body_ << "  " << coerced << " = sext i32 " << value.ir << " to i64\n";
+                store_type = decl->type;
+                coerced_ok = true;
+            }
+            else if (decl->type == Type::I64 && value.type == Type::Bool)
+            {
+                body_ << "  " << coerced << " = zext i1 " << value.ir << " to i64\n";
+                store_type = decl->type;
+                coerced_ok = true;
+            }
+            else if (decl->type == Type::F64 && value.type == Type::I32)
+            {
+                body_ << "  " << coerced << " = sitofp i32 " << value.ir << " to double\n";
+                store_type = decl->type;
+                coerced_ok = true;
+            }
+            else if (decl->type == Type::F64 && value.type == Type::I64)
+            {
+                body_ << "  " << coerced << " = sitofp i64 " << value.ir << " to double\n";
+                store_type = decl->type;
+                coerced_ok = true;
+            }
+            else if (decl->type == Type::F64 && value.type == Type::Bool)
+            {
+                const std::string zext = next_temp();
+                body_ << "  " << zext << " = zext i1 " << value.ir << " to i64\n";
+                body_ << "  " << coerced << " = sitofp i64 " << zext << " to double\n";
+                store_type = decl->type;
+                coerced_ok = true;
+            }
+            else if (decl->type == Type::I32 && value.type == Type::I64)
+            {
+                body_ << "  " << coerced << " = trunc i64 " << value.ir << " to i32\n";
+                store_type = decl->type;
+                coerced_ok = true;
+            }
+            else if (decl->type == Type::Ptr && value.type == Type::Ptr)
+            {
+                body_ << "  " << coerced << " = bitcast i8* " << value.ir << " to " << llvm_type_name(decl->type, decl->pointee, decl->struct_name) << " null\n";
+                store_type = decl->type;
+                coerced_ok = true;
+            }
+            if (coerced_ok)
+            {
+                store_val = coerced;
+            }
+            else
+            {
+                // Cannot coerce; store with the value's actual type instead.
+                store_type = value.type;
+                types_[decl->name] = value.type;
+                pointee_types_[decl->name] = value.pointee;
+                struct_names_[decl->name] = value.struct_name;
+            }
+        }
+
+        body_ << "  store " << llvm_type_name(store_type, decl->pointee, decl->struct_name) << " " << store_val << ", " << llvm_ptr_type(store_type, decl->pointee, decl->struct_name) << " " << slot << "\n";
         if (decl->is_const)
         {
             consts_.insert(decl->name);
@@ -563,11 +635,30 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
             throw CompileError("cannot assign to const variable '" + assign->name + "'",
                                assign->line, assign->column);
         }
-        const std::string value = emit_expr(*assign->value).ir;
+        Value value = emit_expr(*assign->value);
         Type var_type = types_[assign->name];
         Type var_pointee = pointee_types_[assign->name];
         const std::string slot = slot_for(assign->name, var_type, var_pointee);
-        body_ << "  store " << llvm_type_name(var_type, var_pointee) << " " << value << ", " << llvm_ptr_type(var_type, var_pointee) << " " << slot << "\n";
+
+        std::string store_val = value.ir;
+        if (value.type != var_type)
+        {
+            std::string coerced = next_temp();
+            if (var_type == Type::I64 && value.type == Type::I32)
+            {
+                body_ << "  " << coerced << " = sext i32 " << value.ir << " to i64\n";
+            }
+            else if (var_type == Type::I32 && value.type == Type::I64)
+            {
+                body_ << "  " << coerced << " = trunc i64 " << value.ir << " to i32\n";
+            }
+            else
+            {
+                body_ << "  " << coerced << " = " << value.ir << "\n";
+            }
+            store_val = coerced;
+        }
+        body_ << "  store " << llvm_type_name(var_type, var_pointee) << " " << store_val << ", " << llvm_ptr_type(var_type, var_pointee) << " " << slot << "\n";
         return false;
     }
 
@@ -892,8 +983,11 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
 
         body_ << catch_label << ":\n";
         const std::string catch_slot = slot_for(try_stmt->catch_var, Type::I32, Type::I32);
-        types_[try_stmt->catch_var] = Type::I32;
-        pointee_types_[try_stmt->catch_var] = Type::I32;
+        if (types_.count(try_stmt->catch_var) == 0)
+        {
+            types_[try_stmt->catch_var] = Type::I32;
+            pointee_types_[try_stmt->catch_var] = Type::I32;
+        }
         const std::string catch_flag_val = next_temp();
         body_ << "  " << catch_flag_val << " = load i32, i32* " << flag_var << "\n";
         body_ << "  store i32 " << catch_flag_val << ", i32* " << catch_slot << "\n";
@@ -1060,12 +1154,23 @@ Value LLVMBackend::emit_expr(const Expr& expr) {
 
     if (const auto* boolean = dynamic_cast<const BoolExpr*>(&expr))
     {
-        return {boolean->value ? "true" : "false", true, Type::Bool};
+        std::string bool_str;
+        if (boolean->value)
+        {
+            bool_str = "true";
+        }
+        else
+        {
+            bool_str = "false";
+        }
+        return {bool_str, true, Type::Bool};
     }
 
     if (const auto* null = dynamic_cast<const NullExpr*>(&expr))
     {
-        return {"null", false, Type::Ptr};
+        const std::string result = next_temp();
+        body_ << "  " << result << " = bitcast i8* null to i32*\n";
+        return {result, false, Type::Ptr, Type::I32};
     }
 
     if (const auto* str = dynamic_cast<const StringExpr*>(&expr))
@@ -1350,45 +1455,281 @@ if (binary->op == BinOp::Concat)
 
         Value left_val = emit_expr(*binary->left);
         Value right_val = emit_expr(*binary->right);
-        const std::string left = as_i32(left_val);
-        const std::string right = as_i32(right_val);
+
+        Type left_orig = left_val.type;
+        Type right_orig = right_val.type;
+
+        Type result_type = Type::I32;
+        if (left_val.type == Type::F64 || right_val.type == Type::F64)
+        {
+            result_type = Type::F64;
+        }
+        else if (left_val.type == Type::I64 || right_val.type == Type::I64)
+        {
+            result_type = Type::I64;
+        }
+
+        auto promote_to = [&](Value& v, Type target) -> std::string {
+            if (v.type == target)
+            {
+                return v.ir;
+            }
+            if (v.type == Type::Ptr || v.type == Type::Str)
+            {
+                return v.ir;
+            }
+            const std::string result = next_temp();
+            if (target == Type::F64 && v.type == Type::I32)
+            {
+                body_ << "  " << result << " = sitofp i32 " << v.ir << " to double\n";
+            }
+            else if (target == Type::F64 && v.type == Type::I64)
+            {
+                body_ << "  " << result << " = sitofp i64 " << v.ir << " to double\n";
+            }
+            else if (target == Type::I64 && v.type == Type::I32)
+            {
+                body_ << "  " << result << " = sext i32 " << v.ir << " to i64\n";
+            }
+            else if (target == Type::I32 && v.type == Type::I64)
+            {
+                body_ << "  " << result << " = trunc i64 " << v.ir << " to i32\n";
+            }
+            else
+            {
+                body_ << "  " << result << " = " << v.ir << "\n";
+            }
+            v.ir = result;
+            v.type = target;
+            return v.ir;
+        };
+
+        const std::string left = promote_to(left_val, result_type);
+        const std::string right = promote_to(right_val, result_type);
+
+        std::string llvm_type;
+        if (result_type == Type::F64)
+        {
+            llvm_type = "double";
+        }
+        else if (result_type == Type::I64)
+        {
+            llvm_type = "i64";
+        }
+        else
+        {
+            llvm_type = "i32";
+        }
+
+        std::string cmp_type;
+        if (left_orig == Type::Ptr || right_orig == Type::Ptr)
+        {
+            cmp_type = "i8*";
+        }
+        else
+        {
+            cmp_type = llvm_type;
+        }
+
+        std::string left_cmp = left;
+        std::string right_cmp = right;
+        if (cmp_type == "i8*")
+        {
+            if (left_orig == Type::Ptr)
+            {
+                const std::string left_cast = next_temp();
+                body_ << "  " << left_cast << " = bitcast " << llvm_type_name(left_orig, left_val.pointee, left_val.struct_name) << " " << left << " to i8*\n";
+                left_cmp = left_cast;
+            }
+            if (right_orig == Type::Ptr)
+            {
+                const std::string right_cast = next_temp();
+                body_ << "  " << right_cast << " = bitcast " << llvm_type_name(right_orig, right_val.pointee, right_val.struct_name) << " " << right << " to i8*\n";
+                right_cmp = right_cast;
+            }
+        }
 
         std::string instruction;
         bool is_comparison = false;
         bool is_str_cmp = false;
+        bool is_float_cmp = false;
         switch (binary->op)
         {
-            case BinOp::Add: instruction = "add"; break;
-            case BinOp::Sub: instruction = "sub"; break;
-            case BinOp::Mul: instruction = "mul"; break;
-            case BinOp::Div: instruction = "sdiv"; break;
-            case BinOp::Lt: instruction = "icmp slt"; is_comparison = true; break;
-            case BinOp::Le: instruction = "icmp sle"; is_comparison = true; break;
-            case BinOp::Gt: instruction = "icmp sgt"; is_comparison = true; break;
-            case BinOp::Ge: instruction = "icmp sge"; is_comparison = true; break;
+            case BinOp::Add:
+                if (result_type == Type::F64)
+                {
+                    instruction = "fadd";
+                }
+                else
+                {
+                    instruction = "add";
+                }
+                break;
+            case BinOp::Sub:
+                if (result_type == Type::F64)
+                {
+                    instruction = "fsub";
+                }
+                else
+                {
+                    instruction = "sub";
+                }
+                break;
+            case BinOp::Mul:
+                if (result_type == Type::F64)
+                {
+                    instruction = "fmul";
+                }
+                else
+                {
+                    instruction = "mul";
+                }
+                break;
+            case BinOp::Div:
+                if (result_type == Type::F64)
+                {
+                    instruction = "fdiv";
+                }
+                else
+                {
+                    instruction = "sdiv";
+                }
+                break;
+            case BinOp::Lt:
+                if (result_type == Type::F64)
+                {
+                    instruction = "fcmp olt";
+                }
+                else
+                {
+                    instruction = "icmp slt";
+                }
+                is_comparison = true;
+                if (result_type == Type::F64)
+                {
+                    is_float_cmp = true;
+                }
+                else
+                {
+                    is_float_cmp = false;
+                }
+                break;
+            case BinOp::Le:
+                if (result_type == Type::F64)
+                {
+                    instruction = "fcmp oeq";
+                }
+                else
+                {
+                    instruction = "icmp sle";
+                }
+                is_comparison = true;
+                if (result_type == Type::F64)
+                {
+                    is_float_cmp = true;
+                }
+                else
+                {
+                    is_float_cmp = false;
+                }
+                break;
+            case BinOp::Gt:
+                if (result_type == Type::F64)
+                {
+                    instruction = "fcmp ogt";
+                }
+                else
+                {
+                    instruction = "icmp sgt";
+                }
+                is_comparison = true;
+                if (result_type == Type::F64)
+                {
+                    is_float_cmp = true;
+                }
+                else
+                {
+                    is_float_cmp = false;
+                }
+                break;
+            case BinOp::Ge:
+                if (result_type == Type::F64)
+                {
+                    instruction = "fcmp oge";
+                }
+                else
+                {
+                    instruction = "icmp sge";
+                }
+                is_comparison = true;
+                if (result_type == Type::F64)
+                {
+                    is_float_cmp = true;
+                }
+                else
+                {
+                    is_float_cmp = false;
+                }
+                break;
             case BinOp::Eq:
-                if (left_val.type == Type::Str && right_val.type == Type::Str)
+                if (left_orig == Type::Str && right_orig == Type::Str)
                 {
                     is_comparison = true;
                     is_str_cmp = true;
                 }
                 else
                 {
-                    instruction = "icmp eq";  is_comparison = true; break;
+                    if (result_type == Type::F64)
+                    {
+                        instruction = "fcmp oeq";
+                    }
+                    else
+                    {
+                        instruction = "icmp eq";
+                    }
+                    is_comparison = true;
+                    if (result_type == Type::F64)
+                    {
+                        is_float_cmp = true;
+                    }
+                    else
+                    {
+                        is_float_cmp = false;
+                    }
+                    break;
                 }
                 break;
             case BinOp::Ne:
-                if (left_val.type == Type::Str && right_val.type == Type::Str)
+                if (left_orig == Type::Str && right_orig == Type::Str)
                 {
                     is_comparison = true;
                     is_str_cmp = true;
                 }
                 else
                 {
-                    instruction = "icmp ne";  is_comparison = true; break;
+                    if (result_type == Type::F64)
+                    {
+                        instruction = "fcmp one";
+                    }
+                    else
+                    {
+                        instruction = "icmp ne";
+                    }
+                    is_comparison = true;
+                    if (result_type == Type::F64)
+                    {
+                        is_float_cmp = true;
+                    }
+                    else
+                    {
+                        is_float_cmp = false;
+                    }
+                    break;
                 }
                 break;
-            case BinOp::Mod: instruction = "srem"; break;
+            case BinOp::Mod:
+                instruction = "srem";
+                break;
             case BinOp::And:
             case BinOp::Or:
                 throw CompileError("internal compiler error: logical op handled earlier",
@@ -1396,18 +1737,31 @@ if (binary->op == BinOp::Concat)
         }
 
         const std::string result = next_temp();
-        const std::string cmp_type = (left_val.type == Type::Ptr || right_val.type == Type::Ptr) ? "i8*" : "i32";
+        Type return_type = Type::Bool;
+        if (!is_comparison)
+        {
+            return_type = result_type;
+        }
         if (is_str_cmp)
         {
             body_ << "  " << result << " = call i32 @strcmp(i8* " << left << ", i8* " << right << ")\n";
             const std::string cmp_result = next_temp();
-            body_ << "  " << cmp_result << " = icmp " << (binary->op == BinOp::Eq ? "eq" : "ne")
+            std::string icmp_op;
+            if (binary->op == BinOp::Eq)
+            {
+                icmp_op = "eq";
+            }
+            else
+            {
+                icmp_op = "ne";
+            }
+            body_ << "  " << cmp_result << " = icmp " << icmp_op
                   << " i32 " << result << ", 0\n";
             return {cmp_result, true, Type::Bool};
         }
         body_ << "  " << result << " = " << instruction
-              << " " << cmp_type << " " << left << ", " << right << "\n";
-        return {result, is_comparison, is_comparison ? Type::Bool : Type::I32};
+              << " " << cmp_type << " " << left_cmp << ", " << right_cmp << "\n";
+        return {result, is_comparison, return_type};
     }
 
     if (const auto* method_call = dynamic_cast<const MethodCallExpr*>(&expr))

@@ -6,6 +6,7 @@
 
 #include <filesystem>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -29,6 +30,7 @@ private:
     int temp_ = 0;
     std::string break_label_;
     std::string continue_label_;
+    std::unordered_map<std::string, Type> var_types_;
 
     const Token& peek() const;
     const Token& previous() const;

@@ -7,6 +7,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 
 namespace yuki
 {
@@ -621,7 +622,39 @@ StmtPtr Parser::parse_decl() {
     ExprPtr value = parse_expression();
     if (!has_type)
     {
-        type = value->type;
+        if (value->type == Type::F64)
+        {
+            type = Type::F64;
+        }
+        else if (value->type == Type::I32)
+        {
+            bool is_call = dynamic_cast<const CallExpr*>(value.get()) != nullptr
+                        || dynamic_cast<const MethodCallExpr*>(value.get()) != nullptr;
+            if (!is_call)
+            {
+                type = Type::I64;
+            }
+            else
+            {
+                type = value->type;
+            }
+        }
+        else if (auto* bin = dynamic_cast<const BinaryExpr*>(value.get()))
+        {
+            if (bin->op == BinOp::Add || bin->op == BinOp::Sub || bin->op == BinOp::Mul ||
+                bin->op == BinOp::Div || bin->op == BinOp::Mod)
+            {
+                type = Type::I64;
+            }
+            else
+            {
+                type = value->type;
+            }
+        }
+        else
+        {
+            type = value->type;
+        }
         if (type == Type::Struct)
         {
             struct_name = dynamic_cast<const StructLiteralExpr*>(value.get())->struct_name;

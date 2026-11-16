@@ -580,9 +580,11 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
         }
         const std::string index = emit_expr(*arr_assign->index).ir;
         const std::string value = emit_expr(*arr_assign->value).ir;
-        const std::string slot = slot_for(arr_assign->name, Type::I32, Type::I32);
+        const std::string slot = slot_for(arr_assign->name, Type::Array, Type::I32);
+        const std::string ptr_slot = next_temp();
+        body_ << "  " << ptr_slot << " = load i8*, i8** " << slot << "\n";
         const std::string ptr = next_temp();
-        body_ << "  " << ptr << " = getelementptr i32, i32* " << slot << ", i32 " << index << "\n";
+        body_ << "  " << ptr << " = getelementptr i32, i32* " << ptr_slot << ", i32 " << index << "\n";
         body_ << "  store i32 " << value << ", i32* " << ptr << "\n";
         return false;
     }

@@ -458,7 +458,10 @@ void LLVMBackend::emit_function(std::ostringstream& out, const Function& functio
             throw CompileError("duplicate parameter '" + param.name + "'", function.line, 1);
         }
         const std::string slot = slot_for(param.name, param.type, param.pointee);
-        body_ << "  store " << llvm_type_name(param.type, param.pointee) << " %arg" << i << ", " << llvm_ptr_type(param.type, param.pointee) << " " << slot << "\n";
+        types_[param.name] = param.type;
+        pointee_types_[param.name] = param.pointee;
+        struct_names_[param.name] = param.struct_name;
+        body_ << "  store " << llvm_type_name(param.type, param.pointee, param.struct_name) << " %arg" << i << ", " << llvm_ptr_type(param.type, param.pointee, param.struct_name) << " " << slot << "\n";
     }
 
     bool returned = emit_block(function.body);

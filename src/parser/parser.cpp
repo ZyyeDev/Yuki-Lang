@@ -219,6 +219,8 @@ Function Parser::parse_function() {
         Type return_pointee = Type::I32;
         std::string return_struct_name;
         function.return_type = parse_type(return_pointee, return_struct_name);
+        function.return_pointee = return_pointee;
+        function.return_struct_name = return_struct_name;
         if (function.return_type == Type::Ptr)
         {
             fail(peek(), "pointer return types are not supported yet");
@@ -249,6 +251,14 @@ Function Parser::parse_function() {
                 if (ret->value)
                 {
                     function.return_type = ret->value->type;
+                    if (function.return_type == Type::Struct)
+                    {
+                        if (const auto* sl = dynamic_cast<const StructLiteralExpr*>(ret->value.get()))
+                        {
+                            function.return_struct_name = sl->struct_name;
+                        }
+            //else if (const auto* name = dynamic_cast<const NameExpr*>(ret->value.get())) {}
+                    }
                     break;
                 }
             }
@@ -657,7 +667,14 @@ StmtPtr Parser::parse_decl() {
         }
         if (type == Type::Struct)
         {
-            struct_name = dynamic_cast<const StructLiteralExpr*>(value.get())->struct_name;
+            if (const auto* sl = dynamic_cast<const StructLiteralExpr*>(value.get()))
+            {
+                struct_name = sl->struct_name;
+            }
+            else if (const auto* call = dynamic_cast<const CallExpr*>(value.get()))
+            {
+                struct_name = call->struct_name;
+            }
         }
     }
     return at(std::make_unique<DeclStmt>(name, type, pointee, struct_name, std::move(value), is_const), first);
@@ -1005,6 +1022,18 @@ ExprPtr Parser::parse_primary() {
         {
             call->type = Type::Str;
         }
+        for (const auto& fn : program_.functions)
+        {
+            if (fn.name == name)
+            {
+                call->struct_name = fn.return_struct_name;
+                if (fn.return_type == Type::Struct)
+                {
+                    call->type = Type::Struct;
+                }
+                break;
+            }
+        }
         return at(std::move(call), token);
     }
 
@@ -1072,6 +1101,11 @@ Type Parser::parse_type(Type& out_pointee, std::string& out_struct_name) {
     else if (match(TokenKind::String)) type = Type::Str;
     else if (match(TokenKind::Void)) type = Type::Void;
     else if (match(TokenKind::Struct))
+    {
+        type = Type::Struct;
+        out_struct_name = consume(TokenKind::Identifier, "expected struct name").text;
+    }
+    else if (find_struct(program_, peek().text))
     {
         type = Type::Struct;
         out_struct_name = consume(TokenKind::Identifier, "expected struct name").text;

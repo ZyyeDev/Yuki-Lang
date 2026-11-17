@@ -477,7 +477,7 @@ void LLVMBackend::emit_function(std::ostringstream& out, const Function& functio
     }
 
     out << "define ";
-    out << llvm_type_name(function.return_type, Type::I32);
+    out << llvm_type_name(function.return_type, function.return_pointee, function.return_struct_name);
     out << " @" << function.name << "(";
 
     for (std::size_t i = 0; i < function.parameters.size(); ++i)
@@ -526,7 +526,7 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
                                    ret->line, ret->column);
             }
             const std::string value = emit_expr(*ret->value).ir;
-            body_ << "  ret " << llvm_type_name(current_function_->return_type, Type::I32) << " " << value << "\n";
+            body_ << "  ret " << llvm_type_name(current_function_->return_type, current_function_->return_pointee, current_function_->return_struct_name) << " " << value << "\n";
         }
         return true;
     }
@@ -1081,7 +1081,7 @@ Value LLVMBackend::emit_call(const CallExpr& call, bool as_statement) {
                 body_ << llvm_type_name(ext.parameters[i].type, Type::I32, ext.parameters[i].struct_name) << " " << args[i];
             }
             body_ << ")\n";
-            return {result, ext.return_type == Type::Bool, ext.return_type};
+            return {result, ext.return_type == Type::Bool, ext.return_type, Type::I32, ext.struct_name};
         }
     }
 
@@ -1123,7 +1123,7 @@ Value LLVMBackend::emit_call(const CallExpr& call, bool as_statement) {
     {
         result = next_temp();
         body_ << "  " << result << " = ";
-        body_ << "call " << llvm_type_name(target.return_type, Type::I32) << " @" << call.name << "(";
+        body_ << "call " << llvm_type_name(target.return_type, target.return_pointee, target.return_struct_name) << " @" << call.name << "(";
     }
     else
     {
@@ -1138,7 +1138,7 @@ Value LLVMBackend::emit_call(const CallExpr& call, bool as_statement) {
         body_ << llvm_type_name(target.parameters[i].type, target.parameters[i].pointee) << " " << args[i];
     }
     body_ << ")\n";
-    return {result, target.return_type == Type::Bool, target.return_type};
+    return {result, target.return_type == Type::Bool, target.return_type, target.return_pointee, target.return_struct_name};
 }
 
 Value LLVMBackend::emit_expr(const Expr& expr) {

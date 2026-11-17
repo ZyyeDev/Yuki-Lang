@@ -105,6 +105,7 @@ struct CallExpr : Expr
 {
     std::string module;
     std::string name;
+    std::string struct_name;
     std::vector<ExprPtr> args;
 
     CallExpr(std::string m, std::string n, std::vector<ExprPtr> a)
@@ -369,6 +370,8 @@ struct Function
     };
     std::vector<Parameter> parameters;
     Type return_type = Type::Void;
+    Type return_pointee = Type::I32;
+    std::string return_struct_name;
     std::vector<StmtPtr> body;
     int line = 1;
 

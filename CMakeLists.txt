@@ -11,10 +11,15 @@ add_executable(yukic
     src/parser/parser.cpp
     src/backend/backend.cpp
     src/cli/cli.cpp
+    src/net/net.c
 )
 
 if(MSVC)
     target_compile_options(yukic PRIVATE /W4 /permissive-)
 else()
     target_compile_options(yukic PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+if(MSVC)
+    target_link_libraries(yukic PRIVATE ws2_32)
 endif()

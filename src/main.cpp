@@ -111,10 +111,13 @@ void build_executable(const std::string& input, const std::string& output) {
     TempFile object(output + ".o");
     build_object(input, object.path);
 
-    std::string link_cmd = "clang " + shell_quote(object.path) + " -o " + shell_quote(output);
+    std::string net_obj_path = std::filesystem::temp_directory_path().string() + "/yuki_net_stub.o";
+    run_shell("clang -c " + shell_quote("src/net/net.c") + " -o " + shell_quote(net_obj_path));
+
+    std::string link_cmd = "clang " + shell_quote(object.path) + " " + shell_quote(net_obj_path) + " -o " + shell_quote(output);
 
 #ifdef _WIN32
-    link_cmd += " -luser32 -lkernel32 -lmsvcrt";
+    link_cmd += " -luser32 -lkernel32 -lmsvcrt -lws2_32";
 #endif
 
     if (run_shell(link_cmd) != 0)

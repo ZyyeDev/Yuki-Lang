@@ -141,6 +141,26 @@ std::vector<Token> Lexer::scan()
             advance();
             while (!at_end() && peek() != '"')
             {
+                if (peek() == '\\')
+                {
+                    advance();
+                    if (at_end())
+                    {
+                        break;
+                    }
+                    char next = peek();
+                    switch (next)
+                    {
+                        case 'n': text += '\n'; break;
+                        case 't': text += '\t'; break;
+                        case 'r': text += '\r'; break;
+                        case '\\': text += '\\'; break;
+                        case '"': text += '"'; break;
+                        default: text += next; break;
+                    }
+                    advance();
+                    continue;
+                }
                 text += peek();
                 advance();
             }

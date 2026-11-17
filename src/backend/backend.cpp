@@ -141,8 +141,24 @@ std::string LLVMBackend::generate_ir() {
     collect_strings(program_);
     for (const auto& [name, value] : strings_)
     {
-        out << "  " << name << " = private unnamed_addr constant [" << value.size() + 1 << " x i8] c\""
-            << value << "\\00\"\n";
+        std::string escaped;
+        std::size_t ir_size = 0;
+        for (char c : value)
+        {
+            switch (c)
+            {
+                case '\\': escaped += "\\\\"; ir_size += 1; break;
+                case '"': escaped += "\\22"; ir_size += 1; break;
+                case '\n': escaped += "\\0A"; ir_size += 1; break;
+                case '\t': escaped += "\\09"; ir_size += 1; break;
+                case '\r': escaped += "\\0D"; ir_size += 1; break;
+                case '\0': escaped += "\\00"; ir_size += 1; break;
+                default: escaped += c; ir_size += 1; break;
+            }
+        }
+        ir_size += 1;
+        out << "  " << name << " = private unnamed_addr constant [" << ir_size << " x i8] c\""
+            << escaped << "\\00\"\n";
     }
 
     out << "\n@.yuki_fmt_i32 = private unnamed_addr constant [4 x i8] c\"%d\\0A\\00\"\n";

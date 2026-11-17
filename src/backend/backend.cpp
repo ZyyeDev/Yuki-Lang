@@ -1028,6 +1028,11 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
         return false;
     }
 
+    if (const auto* inc = dynamic_cast<const IncludeStmt*>(&statement))
+    {
+        return false;
+    }
+
     throw CompileError("internal compiler error: unknown statement",
                        statement.line, statement.column);
 }

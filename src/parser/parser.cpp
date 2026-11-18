@@ -27,7 +27,9 @@ std::unique_ptr<T> at(std::unique_ptr<T> node, const Token& token)
 
 }
 
-Parser::Parser(std::vector<Token> tokens) : tokens_(std::move(tokens)) {}
+Parser::Parser(std::vector<Token> tokens) : tokens_(std::move(tokens)), base_dir_(fs::current_path()) {}
+
+Parser::Parser(std::vector<Token> tokens, const fs::path& base_dir) : tokens_(std::move(tokens)), base_dir_(base_dir) {}
 
 Program Parser::parse() {
     program_.functions.clear();
@@ -110,11 +112,11 @@ Program Parser::parse_from_file(const std::string& path) {
     const std::string source = yuki::read_file(resolved);
     yuki::Lexer lexer(source);
     Parser included_parser(lexer.scan());
+    included_parser.base_dir_ = fs::path(resolved).parent_path();
     return included_parser.parse();
 }
 
 std::string Parser::resolve_include_path(const std::string& path) {
-    
     if (path.size() >= 2 && path[1] == ':')
     {
         return path;
@@ -123,9 +125,17 @@ std::string Parser::resolve_include_path(const std::string& path) {
     {
         return path;
     }
-    
-    fs::path base = fs::current_path();
-    return (base / path).string();
+    fs::path resolved = base_dir_ / path;
+    if (fs::exists(resolved))
+    {
+        return resolved.string();
+    }
+    fs::path cwd_resolved = fs::current_path() / path;
+    if (fs::exists(cwd_resolved))
+    {
+        return cwd_resolved.string();
+    }
+    return resolved.string();
 }
 
 const Token& Parser::peek() const {

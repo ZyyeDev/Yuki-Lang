@@ -19,6 +19,7 @@ class Parser
 {
 public:
     explicit Parser(std::vector<Token> tokens);
+    Parser(std::vector<Token> tokens, const fs::path& base_dir);
 
     Program parse();
     Program parse_from_file(const std::string& path);
@@ -31,6 +32,7 @@ private:
     std::string break_label_;
     std::string continue_label_;
     std::unordered_map<std::string, Type> var_types_;
+    fs::path base_dir_;
 
     const Token& peek() const;
     const Token& previous() const;

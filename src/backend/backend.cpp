@@ -174,11 +174,11 @@ std::string LLVMBackend::generate_ir() {
     out << "@.stdin = external global i8*\n";
     out << "@.yuki_fmt_input = private unnamed_addr constant [3 x i8] c\"%s\\00\"\n";
     out << "declare i32 @scanf(i8*, ...)\n";
-    out << "declare i32 @socket(i32, i32, i32)\n";
-    out << "declare i32 @connect(i32, i8*, i32)\n";
-    out << "declare i64 @send(i32, i8*, i64, i32)\n";
-    out << "declare i64 @recv(i32, i8*, i64, i32)\n";
-    out << "declare i32 @closesocket(i32)\n";
+    out << "declare i32 @net_socket(i32, i32, i32)\n";
+    out << "declare i32 @net_connect(i32, i8*, i32)\n";
+    out << "declare i64 @net_send(i32, i8*, i64, i32)\n";
+    out << "declare i64 @net_recv(i32, i8*, i64, i32)\n";
+    out << "declare i32 @net_close(i32)\n";
     out << "declare i8* @net_http_get(i8*)\n";
     out << "declare i8* @net_http_post(i8*, i8*)\n";
     out << "declare i32 @net_bind(i32, i8*, i32)\n";
@@ -2003,31 +2003,31 @@ Value LLVMBackend::emit_module_call(const CallExpr& call) {
 
     if (call.module == "net" && call.name == "socket")
     {
-        body_ << "  " << result << " = call i32 @socket(i32 " << arg_ir[0] << ", i32 " << arg_ir[1] << ", i32 " << arg_ir[2] << ")\n";
+        body_ << "  " << result << " = call i32 @net_socket(i32 " << arg_ir[0] << ", i32 " << arg_ir[1] << ", i32 " << arg_ir[2] << ")\n";
         return {result, false, Type::I32};
     }
 
     if (call.module == "net" && call.name == "connect")
     {
-        body_ << "  " << result << " = call i32 @connect(i32 " << arg_ir[0] << ", i8* " << arg_ir[1] << ", i32 " << arg_ir[2] << ")\n";
+        body_ << "  " << result << " = call i32 @net_connect(i32 " << arg_ir[0] << ", i8* " << arg_ir[1] << ", i32 " << arg_ir[2] << ")\n";
         return {result, false, Type::I32};
     }
 
     if (call.module == "net" && call.name == "send")
     {
-        body_ << "  " << result << " = call i64 @send(i32 " << arg_ir[0] << ", i8* " << arg_ir[1] << ", i64 " << arg_ir[2] << ", i32 " << arg_ir[3] << ")\n";
+        body_ << "  " << result << " = call i64 @net_send(i32 " << arg_ir[0] << ", i8* " << arg_ir[1] << ", i64 " << arg_ir[2] << ", i32 " << arg_ir[3] << ")\n";
         return {result, false, Type::I64};
     }
 
     if (call.module == "net" && call.name == "recv")
     {
-        body_ << "  " << result << " = call i64 @recv(i32 " << arg_ir[0] << ", i8* " << arg_ir[1] << ", i64 " << arg_ir[2] << ", i32 " << arg_ir[3] << ")\n";
+        body_ << "  " << result << " = call i64 @net_recv(i32 " << arg_ir[0] << ", i8* " << arg_ir[1] << ", i64 " << arg_ir[2] << ", i32 " << arg_ir[3] << ")\n";
         return {result, false, Type::I64};
     }
 
     if (call.module == "net" && call.name == "close")
     {
-        body_ << "  " << result << " = call i32 @closesocket(i32 " << arg_ir[0] << ")\n";
+        body_ << "  " << result << " = call i32 @net_close(i32 " << arg_ir[0] << ")\n";
         return {result, false, Type::I32};
     }
 

@@ -11,6 +11,7 @@ add_executable(yukic
     src/parser/parser.cpp
     src/backend/backend.cpp
     src/cli/cli.cpp
+    src/net/net.c
 )
 
 if(MSVC)

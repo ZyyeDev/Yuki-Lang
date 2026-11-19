@@ -160,29 +160,18 @@ void build_executable(const std::string& input, const std::string& output) {
         compile_object(input, object_path);
     }
 
-    std::string net_source = R"(
-int net_bind(int s, const char* addr, int port) {
-    (void)s; (void)addr; (void)port;
-    return 0;
-}
-
-int net_listen(int s, int backlog) {
-    (void)s; (void)backlog;
-    return 0;
-}
-
-int net_accept(int s) {
-    (void)s;
-    return -1;
-}
-)";
-
-    std::string net_src_path = cache_dir + "/net_stub.c";
-    std::string net_obj_path = cache_dir + "/net_stub.o";
-    yuki::write_file(net_src_path, net_source);
-    if (!fs::exists(net_obj_path) || source_newer_than(net_src_path, net_obj_path))
+    fs::path net_c_path = fs::current_path() / "src/net/net.c";
+    if (!fs::exists(net_c_path))
     {
-        run_shell("clang -c " + shell_quote(net_src_path) + " -o " + shell_quote(net_obj_path));
+        fs::path alt = fs::current_path().parent_path() / "src/net/net.c";
+        if (fs::exists(alt))
+            net_c_path = alt;
+    }
+
+    std::string net_obj_path = cache_dir + "/net.o";
+    if (!fs::exists(net_obj_path) || source_newer_than(net_c_path.string(), net_obj_path))
+    {
+        run_shell("clang -c " + shell_quote(net_c_path.string()) + " -o " + shell_quote(net_obj_path));
     }
 
     ensure_parent_dir(output);

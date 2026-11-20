@@ -439,13 +439,9 @@ Token Lexer::identifier() {
     {
         kind = TokenKind::Throw;
     }
-    else if (text == "break")
+    else if (text == "enum")
     {
-        kind = TokenKind::Break;
-    }
-    else if (text == "continue")
-    {
-        kind = TokenKind::Continue;
+        kind = TokenKind::Enum;
     }
     else if (text == "break")
     {

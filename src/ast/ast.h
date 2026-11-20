@@ -173,6 +173,31 @@ struct NullExpr : Expr
     explicit NullExpr() { type = Type::Ptr; }
 };
 
+struct EnumVariant
+{
+    std::string name;
+    int value = 0;
+};
+
+struct EnumDef
+{
+    std::string name;
+    std::vector<EnumVariant> variants;
+};
+
+struct EnumVariantExpr : Expr
+{
+    std::string enum_name;
+    std::string variant_name;
+    int value = 0;
+
+    EnumVariantExpr(std::string e, std::string v, int val)
+        : enum_name(std::move(e)), variant_name(std::move(v)), value(val)
+    {
+        type = Type::I32;
+    }
+};
+
 struct RangeExpr : Expr
 {
     ExprPtr start;
@@ -421,6 +446,7 @@ struct Program
 {
     std::vector<Function> functions;
     std::vector<StructDef> structs;
+    std::vector<EnumDef> enums;
     std::vector<IncludeStmt> includes;
     std::vector<ExternFuncDecl> externs;
 
@@ -451,6 +477,7 @@ const ModuleFunction* find_module_func(const std::string& module_name, const std
 
 bool is_builtin_struct(const std::string& name);
 const StructDef* find_struct(const Program& program, const std::string& name);
+const EnumDef* find_enum(const Program& program, const std::string& name);
 
 }
 

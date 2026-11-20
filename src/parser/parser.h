@@ -75,10 +75,11 @@ private:
     ExprPtr parse_range();
     ExprPtr parse_address();
     ExprPtr parse_deref(ExprPtr base);
-    ExprPtr parse_struct_literal(std::string struct_name);
-    StmtPtr parse_deref_assign();
-    StructDef parse_struct_def();
-    Type parse_type(Type& out_pointee, std::string& out_struct_name);
+	ExprPtr parse_struct_literal(std::string struct_name);
+	StmtPtr parse_deref_assign();
+	StructDef parse_struct_def();
+	EnumDef parse_enum_def();
+	Type parse_type(Type& out_pointee, std::string& out_struct_name);
 
     std::string resolve_include_path(const std::string& path);
 };

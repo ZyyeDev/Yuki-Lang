@@ -43,6 +43,10 @@ Program Parser::parse() {
         {
             program_.structs.push_back(parse_struct_def());
         }
+        else if (check(TokenKind::Enum))
+        {
+            program_.enums.push_back(parse_enum_def());
+        }
         else if (match(TokenKind::Include))
         {
             auto include_ptr = parse_include();
@@ -1012,6 +1016,31 @@ ExprPtr Parser::parse_primary() {
         return parse_struct_literal(name);
     }
 
+    if (const auto* ed = find_enum(program_, name))
+    {
+        if (match(TokenKind::Dot))
+        {
+            std::string variant = consume(TokenKind::Identifier, "expected variant name").text;
+            int val = 0;
+            bool found = false;
+            for (const auto& var : ed->variants)
+            {
+                if (var.name == variant)
+                {
+                    val = var.value;
+                    found = true;
+                    break;
+                }
+            }
+            if (!found)
+            {
+                fail(peek(), "unknown variant '" + variant + "' in enum '" + name + "'");
+            }
+            return at(std::make_unique<EnumVariantExpr>(name, variant, val), token);
+        }
+        fail(peek(), "expected '.' after enum name '" + name + "'");
+    }
+
         if (check(TokenKind::LeftBracket))
         {
             consume(TokenKind::LeftBracket, "expected '['");
@@ -1242,6 +1271,57 @@ ExprPtr Parser::parse_struct_literal(std::string struct_name) {
     }
     consume(TokenKind::RightBrace, "expected '}' after struct fields");
     return at(std::make_unique<StructLiteralExpr>(struct_name, std::move(fields)), peek());
+}
+
+EnumDef Parser::parse_enum_def() {
+    consume(TokenKind::Enum, "expected 'enum'");
+    std::string name = consume(TokenKind::Identifier, "expected enum name").text;
+    EnumDef def;
+    def.name = name;
+
+    if (match(TokenKind::LeftBrace))
+    {
+        int value = 0;
+        while (!check(TokenKind::RightBrace) && !check(TokenKind::Eof))
+        {
+            skip_newlines();
+            if (check(TokenKind::RightBrace) || check(TokenKind::Eof))
+            {
+                break;
+            }
+            std::string variant_name = consume(TokenKind::Identifier, "expected variant name").text;
+            if (match(TokenKind::Equal))
+            {
+                value = std::stoi(consume(TokenKind::Number, "expected integer value").text);
+            }
+            def.variants.push_back(EnumVariant{variant_name, value});
+            value++;
+            statement_end();
+        }
+        consume(TokenKind::RightBrace, "expected '}' to close enum");
+    }
+    else
+    {
+        int value = 0;
+        while (!check(TokenKind::End) && !check(TokenKind::Eof))
+        {
+            skip_newlines();
+            if (check(TokenKind::End) || check(TokenKind::Eof))
+            {
+                break;
+            }
+            std::string variant_name = consume(TokenKind::Identifier, "expected variant name").text;
+            if (match(TokenKind::Equal))
+            {
+                value = std::stoi(consume(TokenKind::Number, "expected integer value").text);
+            }
+            def.variants.push_back(EnumVariant{variant_name, value});
+            value++;
+            statement_end();
+        }
+        consume(TokenKind::End, "expected 'end' to close enum");
+    }
+    return def;
 }
 
 }

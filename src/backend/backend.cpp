@@ -118,6 +118,18 @@ const StructDef* find_struct(const Program& program, const std::string& name)
     return nullptr;
 }
 
+const EnumDef* find_enum(const Program& program, const std::string& name)
+{
+    for (const auto& e : program.enums)
+    {
+        if (e.name == name)
+        {
+            return &e;
+        }
+    }
+    return nullptr;
+}
+
 LLVMBackend::LLVMBackend(const Program& program) : program_(program) {
     for (const auto& function : program_.functions)
     {
@@ -1248,6 +1260,11 @@ Value LLVMBackend::emit_expr(const Expr& expr) {
         const std::string result = next_temp();
         body_ << "  " << result << " = bitcast i8* null to i32*\n";
         return {result, false, Type::Ptr, Type::I32};
+    }
+
+    if (const auto* enum_variant = dynamic_cast<const EnumVariantExpr*>(&expr))
+    {
+        return {std::to_string(enum_variant->value), false, Type::I32};
     }
 
     if (const auto* str = dynamic_cast<const StringExpr*>(&expr))

@@ -78,6 +78,7 @@ enum class TokenKind
     Try,
     Catch,
     Throw,
+    Enum,
     LeftBrace,
     RightBrace,
     StringLiteral,

@@ -1,4 +1,4 @@
-# <img src="assets/yuki-logo.png" width="32" height="32" alt="Yuki Logo" style="vertical-align: middle;"> Yuki
+# ![Yuki Logo](assets/yuki-logo.png) Yuki
 
 *A language with C++ low-level control, Rust speed, and Lua syntax.*
 
@@ -69,28 +69,6 @@ Requires:
 
 ---
 
-### Language Features (WIP)
-
-- [x] Functions with parameters and return types
-- [x] Integers (`i32`)
-- [x] Basic arithmetic (`+`, `-`, `*`, `/`)
-- [x] Variables and assignment
-- [x] Return statements
-- [x] Function calls
-- [x] Built-in `print` function
-- [x] `if` / `else`
-- [x] Comparisons (`<`, `<=`, `>`, `>=`, `==`, `!=`)
-- [x] `void` functions
-- [ ] Loops (`while`, `for`)
-- [ ] Boolean type (comparisons exist, but there is no `bool` you can declare yet)
-- [ ] Strings
-- [ ] Arrays/slices
-- [ ] Pointers and memory management
-- [ ] Structs
-- [ ] Modules
-
----
-
 ### Tests
 
 ```bash
@@ -104,7 +82,6 @@ Needs `clang` on your PATH.
 ### Why "Yuki"?
 
 Well, I named this language after my cat, Yuki.
-
 
 ---
 

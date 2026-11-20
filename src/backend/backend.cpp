@@ -654,30 +654,83 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
             throw CompileError("cannot assign to const variable '" + assign->name + "'",
                                assign->line, assign->column);
         }
-        Value value = emit_expr(*assign->value);
         Type var_type = types_[assign->name];
         Type var_pointee = pointee_types_[assign->name];
         const std::string slot = slot_for(assign->name, var_type, var_pointee);
 
-        std::string store_val = value.ir;
-        if (value.type != var_type)
+        const std::string load_val = next_temp();
+        body_ << "  " << load_val << " = load " << llvm_type_name(var_type, var_pointee)
+              << ", " << llvm_ptr_type(var_type, var_pointee) << " " << slot << "\n";
+
+        std::string result_ir = load_val;
+        Type result_type = var_type;
+        if (assign->op != AssignOp::Assign)
+        {
+            Value value = emit_expr(*assign->value);
+
+            if (assign->op == AssignOp::AddAssign)
+            {
+                const std::string result = next_temp();
+                body_ << "  " << result << " = add " << llvm_type_name(var_type, var_pointee)
+                      << " " << load_val << ", " << value.ir << "\n";
+                result_ir = result;
+            }
+            else if (assign->op == AssignOp::SubAssign)
+            {
+                const std::string result = next_temp();
+                body_ << "  " << result << " = sub " << llvm_type_name(var_type, var_pointee)
+                      << " " << load_val << ", " << value.ir << "\n";
+                result_ir = result;
+            }
+            else if (assign->op == AssignOp::MulAssign)
+            {
+                const std::string result = next_temp();
+                body_ << "  " << result << " = mul " << llvm_type_name(var_type, var_pointee)
+                      << " " << load_val << ", " << value.ir << "\n";
+                result_ir = result;
+            }
+            else if (assign->op == AssignOp::DivAssign)
+            {
+                const std::string result = next_temp();
+                body_ << "  " << result << " = sdiv " << llvm_type_name(var_type, var_pointee)
+                      << " " << load_val << ", " << value.ir << "\n";
+                result_ir = result;
+            }
+            else if (assign->op == AssignOp::ModAssign)
+            {
+                const std::string result = next_temp();
+                body_ << "  " << result << " = srem " << llvm_type_name(var_type, var_pointee)
+                      << " " << load_val << ", " << value.ir << "\n";
+                result_ir = result;
+            }
+        }
+        else
+        {
+            Value value = emit_expr(*assign->value);
+            result_ir = value.ir;
+            result_type = value.type;
+        }
+
+        std::string store_val = result_ir;
+        if (result_type != var_type)
         {
             std::string coerced = next_temp();
-            if (var_type == Type::I64 && value.type == Type::I32)
+            if (var_type == Type::I64 && result_type == Type::I32)
             {
-                body_ << "  " << coerced << " = sext i32 " << value.ir << " to i64\n";
+                body_ << "  " << coerced << " = sext i32 " << result_ir << " to i64\n";
             }
-            else if (var_type == Type::I32 && value.type == Type::I64)
+            else if (var_type == Type::I32 && result_type == Type::I64)
             {
-                body_ << "  " << coerced << " = trunc i64 " << value.ir << " to i32\n";
+                body_ << "  " << coerced << " = trunc i64 " << result_ir << " to i32\n";
             }
             else
             {
-                body_ << "  " << coerced << " = " << value.ir << "\n";
+                body_ << "  " << coerced << " = " << result_ir << "\n";
             }
             store_val = coerced;
         }
-        body_ << "  store " << llvm_type_name(var_type, var_pointee) << " " << store_val << ", " << llvm_ptr_type(var_type, var_pointee) << " " << slot << "\n";
+        body_ << "  store " << llvm_type_name(var_type, var_pointee) << " " << store_val
+              << ", " << llvm_ptr_type(var_type, var_pointee) << " " << slot << "\n";
         return false;
     }
 

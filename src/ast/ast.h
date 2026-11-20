@@ -197,13 +197,24 @@ struct ReturnStmt : Stmt
     explicit ReturnStmt(ExprPtr v) : value(std::move(v)) {}
 };
 
+enum class AssignOp
+{
+    Assign,
+    AddAssign,
+    SubAssign,
+    MulAssign,
+    DivAssign,
+    ModAssign
+};
+
 struct AssignStmt : Stmt
 {
     std::string name;
+    AssignOp op = AssignOp::Assign;
     ExprPtr value;
 
-    AssignStmt(std::string n, ExprPtr v)
-        : name(std::move(n)), value(std::move(v)) {}
+    AssignStmt(std::string n, AssignOp o, ExprPtr v)
+        : name(std::move(n)), op(o), value(std::move(v)) {}
 };
 
 struct ArrayAssignStmt : Stmt

@@ -207,12 +207,59 @@ std::vector<Token> Lexer::scan()
             case ']': kind = TokenKind::RightBracket; break;
             case ':': kind = TokenKind::Colon; break;
             case ',': kind = TokenKind::Comma; break;
-            case '+': kind = TokenKind::Plus; break;
-            case '-': kind = TokenKind::Minus; break;
-            case '*': kind = TokenKind::Star; break;
-            case '/': kind = TokenKind::Slash; break;
-            case '%': kind = TokenKind::Modulo; break;
-            case '=': kind = TokenKind::Equal; break;
+            case '+':
+                if (peek_next() == '=')
+                {
+                    result.push_back({TokenKind::PlusEqual, "+=", line_, column_});
+                    advance();
+                    advance();
+                    continue;
+                }
+                kind = TokenKind::Plus;
+                break;
+            case '-':
+                if (peek_next() == '=')
+                {
+                    result.push_back({TokenKind::MinusEqual, "-=", line_, column_});
+                    advance();
+                    advance();
+                    continue;
+                }
+                kind = TokenKind::Minus;
+                break;
+            case '*':
+                if (peek_next() == '=')
+                {
+                    result.push_back({TokenKind::StarEqual, "*=", line_, column_});
+                    advance();
+                    advance();
+                    continue;
+                }
+                kind = TokenKind::Star;
+                break;
+            case '/':
+                if (peek_next() == '=')
+                {
+                    result.push_back({TokenKind::SlashEqual, "/=", line_, column_});
+                    advance();
+                    advance();
+                    continue;
+                }
+                kind = TokenKind::Slash;
+                break;
+            case '%':
+                if (peek_next() == '=')
+                {
+                    result.push_back({TokenKind::ModuloEqual, "%=", line_, column_});
+                    advance();
+                    advance();
+                    continue;
+                }
+                kind = TokenKind::Modulo;
+                break;
+            case '=':
+                kind = TokenKind::Equal;
+                break;
             case '&': kind = TokenKind::Ampersand; break;
             case '|': kind = TokenKind::Pipe; break;
             case '!': kind = TokenKind::Bang; break;

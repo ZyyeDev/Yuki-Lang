@@ -365,10 +365,41 @@ StmtPtr Parser::parse_statement() {
         {
             return parse_deref_assign();
         }
-        if (tokens_[current_ + 1].kind == TokenKind::Equal){
+        if (tokens_[current_ + 1].kind == TokenKind::Equal)
+        {
             ++current_;
             ++current_;
-            return at(std::make_unique<AssignStmt>(name, parse_expression()), first);
+            return at(std::make_unique<AssignStmt>(name, AssignOp::Assign, parse_expression()), first);
+        }
+        if (tokens_[current_ + 1].kind == TokenKind::PlusEqual)
+        {
+            ++current_;
+            ++current_;
+            return at(std::make_unique<AssignStmt>(name, AssignOp::AddAssign, parse_expression()), first);
+        }
+        if (tokens_[current_ + 1].kind == TokenKind::MinusEqual)
+        {
+            ++current_;
+            ++current_;
+            return at(std::make_unique<AssignStmt>(name, AssignOp::SubAssign, parse_expression()), first);
+        }
+        if (tokens_[current_ + 1].kind == TokenKind::StarEqual)
+        {
+            ++current_;
+            ++current_;
+            return at(std::make_unique<AssignStmt>(name, AssignOp::MulAssign, parse_expression()), first);
+        }
+        if (tokens_[current_ + 1].kind == TokenKind::SlashEqual)
+        {
+            ++current_;
+            ++current_;
+            return at(std::make_unique<AssignStmt>(name, AssignOp::DivAssign, parse_expression()), first);
+        }
+        if (tokens_[current_ + 1].kind == TokenKind::ModuloEqual)
+        {
+            ++current_;
+            ++current_;
+            return at(std::make_unique<AssignStmt>(name, AssignOp::ModAssign, parse_expression()), first);
         }
         if (tokens_[current_ + 1].kind == TokenKind::LeftBracket){
             ++current_;

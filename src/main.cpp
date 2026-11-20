@@ -5,6 +5,8 @@
 #include "cli/cli.h"
 #include "utils.h"
 
+#include "base_embed.h"
+
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
@@ -160,12 +162,23 @@ void build_executable(const std::string& input, const std::string& output) {
         compile_object(input, object_path);
     }
 
-    fs::path net_c_path = fs::current_path() / "src/net/net.c";
-    if (!fs::exists(net_c_path))
+    fs::path net_c_path;
+    fs::path search_dir = fs::current_path();
+    for (int i = 0; i < 5 && net_c_path.empty(); ++i)
     {
-        fs::path alt = fs::current_path().parent_path() / "src/net/net.c";
-        if (fs::exists(alt))
-            net_c_path = alt;
+        fs::path candidate = search_dir / "src/net/net.c";
+        if (fs::exists(candidate))
+        {
+            net_c_path = candidate;
+        }
+        else
+        {
+            search_dir = search_dir.parent_path();
+        }
+    }
+    if (net_c_path.empty())
+    {
+        throw CompileError("cannot find src/net/net.c", 1, 1);
     }
 
     std::string net_obj_path = cache_dir + "/net.o";
@@ -191,20 +204,97 @@ void build_executable(const std::string& input, const std::string& output) {
 void print_usage() {
     std::cout << "Yuki compiler " << yuki::version << "\n"
               << "Usage:\n"
-              << "  yukic <file.yuki>                 # emit LLVM IR (.ll)\n"
-              << "  yukic <file.yuki> -o <out.ll>     # emit LLVM IR to specific file\n"
-              << "  yukic build <file.yuki>           # build binary executable\n"
-              << "  yukic build <file.yuki> -o <bin>  # build binary to specific file\n"
-              << "  yukic run <file.yuki>             # build and run binary\n"
-              << "  yukic --emit-llvm <file.yuki>     # emit LLVM IR (.ll)\n"
-              << "  yukic --emit-obj <file.yuki>      # emit object file (.o)\n"
-              << "  yukic --emit-bin <file.yuki>      # emit binary executable\n"
-              << "  yukic --help | --version\n";
+              << "  yukic new <dir>                  # create a new project from base template" << std::endl
+              << "  yukic <file.yuki>                 # emit LLVM IR (.ll)" << std::endl
+              << "  yukic <file.yuki> -o <out.ll>     # emit LLVM IR to specific file" << std::endl
+              << "  yukic build <file.yuki>           # build binary executable" << std::endl
+              << "  yukic build <file.yuki> -o <bin>  # build binary to specific file" << std::endl
+              << "  yukic run <file.yuki>             # build and run binary" << std::endl
+              << "  yukic --emit-llvm <file.yuki>     # emit LLVM IR (.ll)" << std::endl
+              << "  yukic --emit-obj <file.yuki>      # emit object file (.o)" << std::endl
+              << "  yukic --emit-bin <file.yuki>      # emit binary executable" << std::endl
+              << "  yukic --help | --version" << std::endl;
 }
 
 bool is_command(const std::string& text) {
-    return text == "build" || text == "run" || text == "--emit-llvm" ||
+    return text == "build" || text == "run" || text == "new" || text == "--emit-llvm" ||
            text == "--emit-obj" || text == "--emit-bin";
+}
+
+void copy_file(const fs::path& src, const fs::path& dst) {
+    std::error_code ec;
+    fs::copy_file(src, dst, fs::copy_options::overwrite_existing, ec);
+    if (ec)
+    {
+        throw std::runtime_error("failed to copy '" + src.string() + "' to '" + dst.string() + "': " + ec.message());
+    }
+}
+
+void copy_dir(const fs::path& src, const fs::path& dst) {
+    std::error_code ec;
+    fs::create_directories(dst, ec);
+    if (ec)
+    {
+        throw std::runtime_error("failed to create directory '" + dst.string() + "': " + ec.message());
+    }
+
+    for (const auto& entry : fs::recursive_directory_iterator(src, ec))
+    {
+        if (ec)
+        {
+            break;
+        }
+        fs::path rel = fs::relative(entry.path(), src);
+        fs::path target = dst / rel;
+        if (entry.is_directory())
+        {
+            fs::create_directories(target, ec);
+        }
+        else
+        {
+            ::copy_file(entry.path(), target);
+        }
+    }
+}
+
+std::string prompt_app_name() {
+    std::cout << "App name [Default name: Yuki Project]: ";
+    std::cout.flush();
+    std::string input;
+    if (!std::getline(std::cin, input))
+    {
+        return "Yuki Project";
+    }
+    if (input.empty())
+    {
+        return "Yuki Project";
+    }
+    return input;
+}
+void cmd_new(const std::string& project_dir) {
+    fs::path target(project_dir);
+    std::error_code ec;
+    fs::create_directories(target, ec);
+
+    const auto& files = yuki::base_files();
+    for (const auto& [name, content] : files)
+    {
+        std::string data = content;
+        if (name == "config.toml")
+        {
+            std::string app_name = prompt_app_name();
+            size_t pos = 0;
+            while ((pos = data.find("{APP_NAME}", pos)) != std::string::npos)
+            {
+                data.replace(pos, 10, app_name);
+                pos += app_name.size();
+            }
+        }
+
+        yuki::write_file((target / name).string(), data);
+    }
+
+    std::cout << "Project created. Happy Coding! :-)" << std::endl;
 }
 
 
@@ -215,7 +305,13 @@ int parse_options(int argc, char** argv, Options& options) {
     {
         if (argc < 3)
         {
-            std::cerr << "yukic " << argv[1] << ": missing input file\n";
+            if (std::string(argv[1]) == "new")
+            {
+                options.command = "new";
+                options.input = fs::current_path().string();
+                return 0;
+            }
+            std::cerr << "yukic " << argv[1] << ": missing input file" << std::endl;
             return 2;
         }
         options.command = argv[1];
@@ -230,7 +326,7 @@ int parse_options(int argc, char** argv, Options& options) {
 
     if (!options.input.empty() && options.input[0] == '-')
     {
-        std::cerr << "yukic: unknown option: " << options.input << "\n";
+        std::cerr << "yukic: unknown option: " << options.input << "" << std::endl;
         return 2;
     }
 
@@ -242,7 +338,7 @@ int parse_options(int argc, char** argv, Options& options) {
         }
         else
         {
-            std::cerr << "Unknown argument: " << argv[i] << "\n";
+            std::cerr << "Unknown argument: " << argv[i] << "" << std::endl;
             return 2;
         }
     }
@@ -281,7 +377,7 @@ int execute(const Options& options) {
     {
         ensure_parent_dir(options.output);
         yuki::write_file(options.output, compile_to_ir(options.input));
-        std::cout << "Yuki: compiled " << options.input << " -> " << options.output << "\n";
+        std::cout << "Yuki: compiled " << options.input << " -> " << options.output << "" << std::endl;
         return 0;
     }
 
@@ -289,16 +385,16 @@ int execute(const Options& options) {
     {
         ensure_parent_dir(options.output);
         build_object(options.input, options.output);
-        std::cout << "Yuki: compiled " << options.input << " -> " << options.output << "\n";
+        std::cout << "Yuki: compiled " << options.input << " -> " << options.output << "" << std::endl;
         return 0;
     }
 
     build_executable(options.input, options.output);
-    std::cout << "Yuki: built " << options.input << " -> " << options.output << "\n";
+    std::cout << "Yuki: built " << options.input << " -> " << options.output << "" << std::endl;
 
     if (options.command == "run")
     {
-        std::cout << "--- Running " << options.output << " ---\n";
+        std::cout << "--- Running " << options.output << " ---" << std::endl;
         std::cout.flush();
         return run_shell(shell_quote(fs::absolute(options.output).string()));
     }
@@ -323,7 +419,7 @@ int main(int argc, char** argv) {
     }
     if (first == "--version" || first == "-v")
     {
-        std::cout << "yukic " << yuki::version << "\n";
+        std::cout << "yukic " << yuki::version << "" << std::endl;
         return 0;
     }
 
@@ -334,6 +430,12 @@ int main(int argc, char** argv) {
         return parse_result;
     }
 
+    if (options.command == "new")
+    {
+        cmd_new(options.input.empty() ? fs::current_path().string() : options.input);
+        return 0;
+    }
+
     try
     {
         return execute(options);
@@ -341,12 +443,12 @@ int main(int argc, char** argv) {
     catch (const yuki::CompileError& error)
     {
         std::cerr << options.input << ":" << error.line << ":" << error.column
-                  << ": error: " << error.what() << "\n";
+                  << ": error: " << error.what() << "" << std::endl;
         return 1;
     }
     catch (const std::exception& error)
     {
-        std::cerr << "yukic: error: " << error.what() << "\n";
+        std::cerr << "yukic: error: " << error.what() << "" << std::endl;
         return 1;
     }
 }

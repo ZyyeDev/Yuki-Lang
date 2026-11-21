@@ -57,6 +57,12 @@ Program Parser::parse() {
             }
             program_.includes.push_back(std::move(*inc));
         }
+        else if (match(TokenKind::Export))
+        {
+            auto fn = parse_function();
+            fn.exported = true;
+            program_.functions.push_back(std::move(fn));
+        }
         else if (match(TokenKind::Extern))
         {
             auto extern_ptr = parse_extern();

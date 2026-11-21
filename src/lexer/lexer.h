@@ -79,6 +79,7 @@ enum class TokenKind
     Catch,
     Throw,
     Enum,
+    Export,
     LeftBrace,
     RightBrace,
     StringLiteral,

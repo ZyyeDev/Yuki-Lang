@@ -443,6 +443,10 @@ Token Lexer::identifier() {
     {
         kind = TokenKind::Enum;
     }
+    else if (text == "export")
+    {
+        kind = TokenKind::Export;
+    }
     else if (text == "break")
     {
         kind = TokenKind::Break;

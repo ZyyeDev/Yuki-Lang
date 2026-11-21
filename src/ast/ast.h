@@ -397,6 +397,7 @@ struct DerefAssignStmt : Stmt
 struct Function
 {
     std::string name;
+    bool exported = false;
     struct Parameter
     {
         std::string name;

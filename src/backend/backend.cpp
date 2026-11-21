@@ -508,6 +508,10 @@ void LLVMBackend::emit_function(std::ostringstream& out, const Function& functio
     }
 
     out << "define ";
+    if (function.exported)
+    {
+        out << "ccc ";
+    }
     out << llvm_type_name(function.return_type, function.return_pointee, function.return_struct_name);
     out << " @" << function.name << "(";
 

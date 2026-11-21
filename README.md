@@ -1,4 +1,4 @@
-# ![Yuki Logo](assets/yuki-logo.png) Yuki
+# <img src="assets/yuki-logo.png" alt="Yuki Logo" width="60" height="60"/> Yuki
 
 *A language with C++ low-level control, Rust speed, and Lua syntax.*
 
@@ -82,6 +82,10 @@ Needs `clang` on your PATH.
 ### Why "Yuki"?
 
 Well, I named this language after my cat, Yuki.
+
+<img src="assets/image.png" alt="My cat starting at the masterpiece of a language he has" width="400"/>
+
+# - My cat starting at the masterpiece of a language he has
 
 ---
 

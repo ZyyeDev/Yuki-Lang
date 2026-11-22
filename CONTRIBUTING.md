@@ -14,7 +14,6 @@ First of all, thanks for wanting to contribute!
 
 We follow the existing code style in the repo:
 
-- **Braces on the same line** (`int foo() )`
 - **No ternary operators** (use `if/else` instead)
 - **Always use braces** for conditionals, unless they are single-line ones, but try to not use many one-line conditionals
 - **Single-line declarations** only for this kinda thing: `int foo() { return x; }`

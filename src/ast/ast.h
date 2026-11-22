@@ -173,6 +173,21 @@ struct NullExpr : Expr
     explicit NullExpr() { type = Type::Ptr; }
 };
 
+struct IncDecExpr : Expr
+{
+    enum class Op
+    {
+        PreInc,
+        PreDec,
+        PostInc,
+        PostDec
+    };
+    ExprPtr operand;
+    Op op;
+
+    IncDecExpr(ExprPtr o, Op op) : operand(std::move(o)), op(op) { type = Type::I32; }
+};
+
 struct EnumVariant
 {
     std::string name;
@@ -361,6 +376,24 @@ struct ThrowStmt : Stmt
         : value(std::move(v)) {}
 };
 
+struct MatchCase : Expr
+{
+    ExprPtr value;     // matched value (null = default/_)
+    std::vector<StmtPtr> body;
+
+    MatchCase(ExprPtr v, std::vector<StmtPtr> b)
+        : value(std::move(v)), body(std::move(b)) {}
+};
+
+struct MatchStmt : Stmt
+{
+    ExprPtr subject;
+    std::vector<MatchCase> cases;
+
+    MatchStmt(ExprPtr s, std::vector<MatchCase> c)
+        : subject(std::move(s)), cases(std::move(c)) {}
+};
+
 struct DeclStmt : Stmt
 {
     std::string name;
@@ -435,6 +468,8 @@ struct StructField
     std::string name;
     Type type;
     std::string struct_name;
+    bool has_default = false;
+    std::int32_t default_value = 0;
 };
 
 struct StructDef

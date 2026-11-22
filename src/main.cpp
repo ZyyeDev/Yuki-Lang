@@ -7,6 +7,7 @@
 
 #include "base_embed.h"
 
+#include <cctype>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
@@ -29,6 +30,8 @@ struct Options
     std::string input;
     std::string output;
 };
+
+int repl();
 
 struct TempFile
 {
@@ -91,6 +94,30 @@ std::string compile_to_ir(const std::string& input) {
     const std::string source = yuki::read_file(input);
     yuki::Lexer lexer(source);
     yuki::Parser parser(lexer.scan(), fs::path(input).parent_path());
+    const yuki::Program program = parser.parse();
+    yuki::LLVMBackend backend(program);
+    return backend.generate_ir();
+}
+
+std::string compile_string_to_ir(const std::string& source) {
+    std::string trimmed = source;
+    while (!trimmed.empty() && std::isspace(static_cast<unsigned char>(trimmed.front())))
+    {
+        trimmed.erase(trimmed.begin());
+    }
+
+    std::string wrapped = source;
+    bool starts_with_fn = trimmed.rfind("function", 0) == 0;
+    bool starts_with_var = trimmed.rfind("var ", 0) == 0;
+    bool starts_with_export = trimmed.rfind("export", 0) == 0;
+    if (!starts_with_fn && !starts_with_var && !starts_with_export)
+    {
+        wrapped = "function main() -> i32\n"
+                  "    " + wrapped + "\n"
+                  "    return 0\nend";
+    }
+    yuki::Lexer lexer(wrapped);
+    yuki::Parser parser(lexer.scan(), fs::current_path());
     const yuki::Program program = parser.parse();
     yuki::LLVMBackend backend(program);
     return backend.generate_ir();
@@ -202,8 +229,8 @@ void build_executable(const std::string& input, const std::string& output) {
 }
 
 void print_usage() {
-    std::cout << "Yuki compiler " << yuki::version << "\n"
-              << "Usage:\n"
+    std::cout << "Yuki compiler " << yuki::version << std::endl
+              << "Usage:" << std::endl
               << "  yukic new <dir>                  # create a new project from base template" << std::endl
               << "  yukic <file.yuki>                 # emit LLVM IR (.ll)" << std::endl
               << "  yukic <file.yuki> -o <out.ll>     # emit LLVM IR to specific file" << std::endl
@@ -213,12 +240,13 @@ void print_usage() {
               << "  yukic --emit-llvm <file.yuki>     # emit LLVM IR (.ll)" << std::endl
               << "  yukic --emit-obj <file.yuki>      # emit object file (.o)" << std::endl
               << "  yukic --emit-bin <file.yuki>      # emit binary executable" << std::endl
+              << "  yukic --emit-shared <file.yuki>   # emit shared library (.dll/.so)" << std::endl
               << "  yukic --help | --version" << std::endl;
 }
 
 bool is_command(const std::string& text) {
     return text == "build" || text == "run" || text == "new" || text == "--emit-llvm" ||
-           text == "--emit-obj" || text == "--emit-bin";
+           text == "--emit-obj" || text == "--emit-bin" || text == "--emit-shared";
 }
 
 void copy_file(const fs::path& src, const fs::path& dst) {
@@ -360,6 +388,16 @@ int parse_options(int argc, char** argv, Options& options) {
         {
             options.output = stem + ".o";
         }
+        else if (options.command == "--emit-shared")
+        {
+            fs::path lib_dir = input_dir / "build" / "lib";
+            options.output = (lib_dir / fs::path(stem)).string();
+#ifdef _WIN32
+            options.output += ".dll";
+#else
+            options.output += ".so";
+#endif
+        }
         else
         {
             options.output = (default_out / fs::path(stem)).string();
@@ -370,6 +408,55 @@ int parse_options(int argc, char** argv, Options& options) {
     }
 
     return 0;
+}
+
+void build_shared(const std::string& input, const std::string& output) {
+    std::string cache_dir = cache_dir_for(input);
+    fs::create_directories(cache_dir);
+
+    std::string object_path = cached_object_path(cache_dir, input);
+    if (!fs::exists(object_path) || source_newer_than(input, object_path))
+    {
+        compile_object(input, object_path);
+    }
+
+    fs::path net_c_path;
+    fs::path search_dir = fs::current_path();
+    for (int i = 0; i < 5 && net_c_path.empty(); ++i)
+    {
+        fs::path candidate = search_dir / "src/net/net.c";
+        if (fs::exists(candidate))
+        {
+            net_c_path = candidate;
+        }
+        else
+        {
+            search_dir = search_dir.parent_path();
+        }
+    }
+    if (net_c_path.empty())
+    {
+        throw CompileError("cannot find src/net/net.c", 1, 1);
+    }
+
+    std::string net_obj_path = cache_dir + "/net.o";
+    if (!fs::exists(net_obj_path) || source_newer_than(net_c_path.string(), net_obj_path))
+    {
+        run_shell("clang -c " + shell_quote(net_c_path.string()) + " -o " + shell_quote(net_obj_path));
+    }
+
+    ensure_parent_dir(output);
+    std::string link_cmd = "clang -shared " + shell_quote(object_path) + " " + shell_quote(net_obj_path) + " -o " + shell_quote(output);
+
+#ifdef _WIN32
+    link_cmd += " -luser32 -lkernel32 -lmsvcrt -lws2_32";
+#endif
+
+    if (run_shell(link_cmd) != 0)
+    {
+        throw CompileError("clang failed to link the shared library (is clang installed?)",
+                           1, 1);
+    }
 }
 
 int execute(const Options& options) {
@@ -389,6 +476,14 @@ int execute(const Options& options) {
         return 0;
     }
 
+    if (options.command == "--emit-shared")
+    {
+        ensure_parent_dir(options.output);
+        build_shared(options.input, options.output);
+        std::cout << "Yuki: compiled " << options.input << " -> " << options.output << "" << std::endl;
+        return 0;
+    }
+
     build_executable(options.input, options.output);
     std::cout << "Yuki: built " << options.input << " -> " << options.output << "" << std::endl;
 
@@ -402,13 +497,13 @@ int execute(const Options& options) {
     return 0;
 }
 
+
 }
 
 int main(int argc, char** argv) {
     if (argc < 2)
     {
-        print_usage();
-        return 0;
+        return repl();
     }
 
     const std::string first = argv[1];
@@ -451,4 +546,46 @@ int main(int argc, char** argv) {
         std::cerr << "yukic: error: " << error.what() << "" << std::endl;
         return 1;
     }
+}
+
+int repl() {
+    std::cout << "Yuki REPL " << yuki::version << std::endl
+              << "Type 'exit' or 'quit' to leave." << std::endl;
+
+    while (true)
+    {
+        std::cout << "> ";
+        std::cout.flush();
+
+        std::string line;
+        if (!std::getline(std::cin, line))
+        {
+            break;
+        }
+
+        if (line == "exit" || line == "quit")
+        {
+            break;
+        }
+        if (line.empty())
+        {
+            continue;
+        }
+
+        try
+        {
+            std::string ir = compile_string_to_ir(line);
+            std::cout << ir << std::endl;
+        }
+        catch (const yuki::CompileError& error)
+        {
+            std::cerr << "error: " << error.what() << "" << std::endl;
+        }
+        catch (const std::exception& error)
+        {
+            std::cerr << "error: " << error.what() << "" << std::endl;
+        }
+    }
+
+    return 0;
 }

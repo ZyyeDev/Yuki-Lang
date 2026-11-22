@@ -319,6 +319,10 @@ StmtPtr Parser::parse_statement() {
         return parse_throw();
     }
 
+    if (match(TokenKind::Match)){
+        return parse_match();
+    }
+
     if (match(TokenKind::Extern)){
         return parse_extern();
     }
@@ -549,6 +553,51 @@ StmtPtr Parser::parse_throw() {
     return at(std::make_unique<ThrowStmt>(std::move(value)), first);
 }
 
+StmtPtr Parser::parse_match() {
+    const Token& first = previous();
+    ExprPtr subject = parse_expression();
+    
+    std::vector<MatchCase> cases;
+    while (!check(TokenKind::End) && !check(TokenKind::Eof))
+    {
+        skip_newlines();
+        if (check(TokenKind::End) || check(TokenKind::Eof))
+        {
+            break;
+        }
+        match(TokenKind::Case);
+        
+        ExprPtr case_value = nullptr;
+        if (!check(TokenKind::MatchArrow))
+        {
+            if (check(TokenKind::Identifier) && peek().text == "_")
+            {
+                consume(TokenKind::Identifier, "expected identifier");
+            }
+            else
+            {
+                case_value = parse_expression();
+            }
+        }
+        consume(TokenKind::MatchArrow, "expected '=>' after case value");
+        
+        std::vector<StmtPtr> body;
+        while (!check(TokenKind::Case) && !check(TokenKind::End) && !check(TokenKind::Eof))
+        {
+            skip_newlines();
+            if (check(TokenKind::Case) || check(TokenKind::End) || check(TokenKind::Eof))
+            {
+                break;
+            }
+            body.push_back(parse_statement());
+            statement_end();
+        }
+        cases.push_back(MatchCase(std::move(case_value), std::move(body)));
+    }
+    consume(TokenKind::End, "expected 'end' to close match");
+    return at(std::make_unique<MatchStmt>(std::move(subject), std::move(cases)), first);
+}
+
 StmtPtr Parser::parse_extern() {
     const Token& first = previous();
     std::string name = consume(TokenKind::Identifier, "expected function name after 'extern'").text;
@@ -690,7 +739,8 @@ StmtPtr Parser::parse_decl() {
         else if (value->type == Type::I32)
         {
             bool is_call = dynamic_cast<const CallExpr*>(value.get()) != nullptr
-                        || dynamic_cast<const MethodCallExpr*>(value.get()) != nullptr;
+                        || dynamic_cast<const MethodCallExpr*>(value.get()) != nullptr
+                        || dynamic_cast<const EnumVariantExpr*>(value.get()) != nullptr;
             if (!is_call)
             {
                 type = Type::I64;
@@ -920,6 +970,20 @@ ExprPtr Parser::parse_unary() {
         return at(std::make_unique<AddressOfExpr>(std::move(operand)), addr_token);
     }
 
+    if (match(TokenKind::Inc))
+    {
+        const Token& op_token = previous();
+        ExprPtr operand = parse_unary();
+        return at(std::make_unique<IncDecExpr>(std::move(operand), IncDecExpr::Op::PreInc), op_token);
+    }
+
+    if (match(TokenKind::Dec))
+    {
+        const Token& op_token = previous();
+        ExprPtr operand = parse_unary();
+        return at(std::make_unique<IncDecExpr>(std::move(operand), IncDecExpr::Op::PreDec), op_token);
+    }
+
     return parse_primary();
 }
 
@@ -1058,6 +1122,14 @@ ExprPtr Parser::parse_primary() {
         if (!match(TokenKind::LeftParen))
         {
             ExprPtr expr = at(std::make_unique<NameExpr>(name), token);
+            if (match(TokenKind::Inc))
+            {
+                expr = at(std::make_unique<IncDecExpr>(std::move(expr), IncDecExpr::Op::PostInc), token);
+            }
+            else if (match(TokenKind::Dec))
+            {
+                expr = at(std::make_unique<IncDecExpr>(std::move(expr), IncDecExpr::Op::PostDec), token);
+            }
             while (check(TokenKind::Dot))
             {
                 consume(TokenKind::Dot, "expected '.'");
@@ -1186,6 +1258,11 @@ Type Parser::parse_type(Type& out_pointee, std::string& out_struct_name) {
         type = Type::Struct;
         out_struct_name = consume(TokenKind::Identifier, "expected struct name").text;
     }
+    else if (find_enum(program_, peek().text))
+    {
+        type = Type::I32;  // enums are stored as i32
+        out_struct_name = consume(TokenKind::Identifier, "expected enum name").text;
+    }
     else fail(peek(), "expected type");
 
     return type;
@@ -1236,7 +1313,19 @@ StructDef Parser::parse_struct_def() {
             Type field_pointee = Type::I32;
             std::string field_struct_name;
             field_type = parse_type(field_pointee, field_struct_name);
-            def.fields.push_back(StructField{field_name, field_type, field_struct_name});
+            bool has_default = false;
+            std::int32_t default_value = 0;
+            if (match(TokenKind::Equal))
+            {
+                auto* int_expr = dynamic_cast<const IntExpr*>(parse_expression().get());
+                if (!int_expr)
+                {
+                    fail(peek(), "default value must be an integer literal");
+                }
+                has_default = true;
+                default_value = int_expr->value;
+            }
+            def.fields.push_back(StructField{field_name, field_type, field_struct_name, has_default, default_value});
             statement_end();
         }
         consume(TokenKind::RightBrace, "expected '}' to close struct");
@@ -1256,7 +1345,19 @@ StructDef Parser::parse_struct_def() {
             Type field_pointee = Type::I32;
             std::string field_struct_name;
             field_type = parse_type(field_pointee, field_struct_name);
-            def.fields.push_back(StructField{field_name, field_type, field_struct_name});
+            bool has_default = false;
+            std::int32_t default_value = 0;
+            if (match(TokenKind::Equal))
+            {
+                auto* int_expr = dynamic_cast<const IntExpr*>(parse_expression().get());
+                if (!int_expr)
+                {
+                    fail(peek(), "default value must be an integer literal");
+                }
+                has_default = true;
+                default_value = int_expr->value;
+            }
+            def.fields.push_back(StructField{field_name, field_type, field_struct_name, has_default, default_value});
             statement_end();
         }
         consume(TokenKind::End, "expected 'end' to close struct");

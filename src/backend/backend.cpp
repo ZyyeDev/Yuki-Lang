@@ -29,6 +29,8 @@ Module math_module()
     m.name = "math";
     m.functions = {
         {"sqrt", {Type::F64}, Type::F64, "math_sqrt"},
+        {"sin", {Type::F64}, Type::F64, "math_sin"},
+        {"cos", {Type::F64}, Type::F64, "math_cos"},
         {"abs", {Type::I32}, Type::I32, "math_abs"},
         {"pow", {Type::F64, Type::F64}, Type::F64, "math_pow"},
     };
@@ -205,6 +207,8 @@ std::string LLVMBackend::generate_ir() {
     out << "declare void @rewind(i8*)\n";
     out << "declare i32 @mkdir(i8*)\n";
     out << "declare double @sqrt(double)\n";
+    out << "declare double @sin(double)\n";
+    out << "declare double @cos(double)\n";
     out << "declare i32 @abs(i32)\n";
     out << "declare double @pow(double, double)\n";
     out << "declare i32 @atoi(i8*)\n";
@@ -422,6 +426,21 @@ void LLVMBackend::collect_strings_from_stmt(const Stmt& stmt) {
     {
         collect_strings_from_expr(*throw_stmt->value);
     }
+    else if (const auto* match_stmt = dynamic_cast<const MatchStmt*>(&stmt))
+    {
+        collect_strings_from_expr(*match_stmt->subject);
+        for (const auto& match_case : match_stmt->cases)
+        {
+            if (match_case.value)
+            {
+                collect_strings_from_expr(*match_case.value);
+            }
+            for (const auto& stmt : match_case.body)
+            {
+                collect_strings_from_stmt(*stmt);
+            }
+        }
+    }
 }
 
 void LLVMBackend::collect_strings_from_expr(const Expr& expr) {
@@ -485,10 +504,10 @@ void LLVMBackend::emit_function(std::ostringstream& out, const Function& functio
         {
             throw CompileError("duplicate parameter '" + param.name + "'", function.line, 1);
         }
-        const std::string slot = slot_for(param.name, param.type, param.pointee);
         types_[param.name] = param.type;
         pointee_types_[param.name] = param.pointee;
         struct_names_[param.name] = param.struct_name;
+        const std::string slot = slot_for(param.name, param.type, param.pointee);
         body_ << "  store " << llvm_type_name(param.type, param.pointee, param.struct_name) << " %arg" << i << ", " << llvm_ptr_type(param.type, param.pointee, param.struct_name) << " " << slot << "\n";
     }
 
@@ -521,7 +540,7 @@ void LLVMBackend::emit_function(std::ostringstream& out, const Function& functio
         {
             out << ", ";
         }
-        out << llvm_type_name(function.parameters[i].type, function.parameters[i].pointee) << " %arg" << i;
+        out << llvm_type_name(function.parameters[i].type, function.parameters[i].pointee, function.parameters[i].struct_name) << " %arg" << i;
     }
 
     out << ") {\nentry:\n" << allocas_.str() << body_.str() << "}\n\n";
@@ -560,8 +579,22 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
                 throw CompileError("function must return a value",
                                    ret->line, ret->column);
             }
-            const std::string value = emit_expr(*ret->value).ir;
-            body_ << "  ret " << llvm_type_name(current_function_->return_type, current_function_->return_pointee, current_function_->return_struct_name) << " " << value << "\n";
+            Value value = emit_expr(*ret->value);
+            Type ret_type = current_function_->return_type;
+            std::string ret_ir = value.ir;
+            if (ret_type == Type::I64 && value.type == Type::I32)
+            {
+                const std::string coerced = next_temp();
+                body_ << "  " << coerced << " = sext i32 " << value.ir << " to i64\n";
+                ret_ir = coerced;
+            }
+            else if (ret_type == Type::I32 && value.type == Type::I64)
+            {
+                const std::string coerced = next_temp();
+                body_ << "  " << coerced << " = trunc i64 " << value.ir << " to i32\n";
+                ret_ir = coerced;
+            }
+            body_ << "  ret " << llvm_type_name(ret_type, current_function_->return_pointee, current_function_->return_struct_name) << " " << ret_ir << "\n";
         }
         return true;
     }
@@ -572,7 +605,6 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
         pointee_types_[decl->name] = decl->pointee;
         struct_names_[decl->name] = decl->struct_name;
         const std::string slot = slot_for(decl->name, decl->type, decl->pointee);
-
         std::string store_val = value.ir;
         Type store_type = value.type;
         if (value.type != decl->type)
@@ -757,20 +789,39 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
             throw CompileError("cannot assign to const array '" + arr_assign->name + "'",
                                arr_assign->line, arr_assign->column);
         }
-        const std::string index = emit_expr(*arr_assign->index).ir;
-        const std::string value = emit_expr(*arr_assign->value).ir;
+        Value index_val = emit_expr(*arr_assign->index);
+        const std::string index_ir = index_val.ir;
+        Type index_type = index_val.type;
+        Value value_val = emit_expr(*arr_assign->value);
+        std::string value_ir = value_val.ir;
+        Type value_type = value_val.type;
         const std::string slot = slot_for(arr_assign->name, Type::Array, Type::I32);
         const std::string ptr_slot = next_temp();
         body_ << "  " << ptr_slot << " = load i8*, i8** " << slot << "\n";
         const std::string ptr = next_temp();
-        body_ << "  " << ptr << " = getelementptr i32, i32* " << ptr_slot << ", i32 " << index << "\n";
-        body_ << "  store i32 " << value << ", i32* " << ptr << "\n";
+        std::string index_final = index_ir;
+        if (index_type == Type::I64)
+        {
+            std::string truncated = next_temp();
+            std::string trunc_line = "  " + truncated + " = trunc i64 " + index_ir + " to i32\n";
+            body_ << trunc_line;
+            index_final = truncated;
+        }
+        if (value_type == Type::I64)
+        {
+            std::string truncated = next_temp();
+            std::string trunc_line = "  " + truncated + " = trunc i64 " + value_ir + " to i32\n";
+            body_ << trunc_line;
+            value_ir = truncated;
+        }
+        body_ << "  " << ptr << " = getelementptr i32, i32* " << ptr_slot << ", i32 " << index_final << "\n";
+        body_ << "  store i32 " << value_ir << ", i32* " << ptr << "\n";
         return false;
     }
 
     if (const auto* deref_assign = dynamic_cast<const DerefAssignStmt*>(&statement))
     {
-        const std::string value = emit_expr(*deref_assign->value).ir;
+        Value value = emit_expr(*deref_assign->value);
         if (const auto* name = dynamic_cast<const NameExpr*>(deref_assign->pointer.get()))
         {
             auto slot_it = slots_.find(name->name);
@@ -801,7 +852,24 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
                 const std::string field_ptr = next_temp();
                 const auto& field = def->fields[field_index];
                 body_ << "  " << field_ptr << " = getelementptr %" << struct_names_[name->name] << ", %" << struct_names_[name->name] << "* " << slot_it->second << ", i32 0, i32 " << field_index << "\n";
-                body_ << "  store " << llvm_type_name(field.type, Type::I32, field.struct_name) << " " << value << ", " << llvm_ptr_type(field.type, Type::I32, field.struct_name) << " " << field_ptr << "\n";
+                
+                // coerce value to field type if needed
+                std::string store_val = value.ir;
+                Type field_type = field.type;
+                if (value.type == Type::I64 && field_type == Type::I32)
+                {
+                    const std::string coerced = next_temp();
+                    body_ << "  " << coerced << " = trunc i64 " << value.ir << " to i32\n";
+                    store_val = coerced;
+                }
+                else if (value.type == Type::I32 && field_type == Type::I64)
+                {
+                    const std::string coerced = next_temp();
+                    body_ << "  " << coerced << " = sext i32 " << value.ir << " to i64\n";
+                    store_val = coerced;
+                }
+                
+                body_ << "  store " << llvm_type_name(field.type, Type::I32, field.struct_name) << " " << store_val << ", " << llvm_ptr_type(field.type, Type::I32, field.struct_name) << " " << field_ptr << "\n";
                 return false;
             }
         }
@@ -811,7 +879,7 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
             throw CompileError("cannot assign through non-pointer", deref_assign->line, deref_assign->column);
         }
         Type pointee = ptr_value.pointee;
-        body_ << "  store " << llvm_type_name(pointee, pointee) << " " << value
+        body_ << "  store " << llvm_type_name(pointee, pointee) << " " << value.ir
               << ", " << llvm_ptr_type(pointee, pointee) << " " << ptr_value.ir << "\n";
         return false;
     }
@@ -1104,6 +1172,82 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
         return false;
     }
 
+    if (const auto* match_stmt = dynamic_cast<const MatchStmt*>(&statement))
+    {
+        const std::string match_done = "match_done_" + std::to_string(label_temp_++);
+        Value subject_val = emit_expr(*match_stmt->subject);
+        const std::string subject_ir = subject_val.ir;
+        Type subject_type = subject_val.type;
+
+        // precompute case labels so jumps reference them right
+        std::vector<std::string> case_labels(match_stmt->cases.size());
+        for (std::size_t i = 0; i < match_stmt->cases.size(); ++i)
+        {
+            case_labels[i] = "match_case_" + std::to_string(label_temp_++);
+        }
+
+        // jump to first case to end previous block
+        body_ << "  br label %" << case_labels[0] << "\n";
+
+        for (std::size_t i = 0; i < match_stmt->cases.size(); ++i)
+        {
+            const auto& match_case = match_stmt->cases[i];
+            const std::string case_label = case_labels[i];
+            const std::string body_label = case_label + "_body";
+            const std::string next_case_label = (i + 1 < match_stmt->cases.size()) ? case_labels[i + 1] : match_done;
+
+            body_ << case_label << ":\n";
+
+            if (match_case.value)
+            {
+                Value case_val = emit_expr(*match_case.value);
+                std::string case_ir = case_val.ir;
+                Type case_type = case_val.type;
+
+                std::string cmp_left = subject_ir;
+                std::string cmp_right = case_ir;
+                std::string cmp_type = llvm_type_name(subject_type, Type::I32);
+
+                if (case_type == Type::I64 && subject_type == Type::I32)
+                {
+                    const std::string sexted = next_temp();
+                    body_ << "  " << sexted << " = sext i32 " << subject_ir << " to i64\n";
+                    cmp_left = sexted;
+                    cmp_type = "i64";
+                }
+                else if (case_type == Type::I32 && subject_type == Type::I64)
+                {
+                    const std::string sexted = next_temp();
+                    body_ << "  " << sexted << " = sext i32 " << case_ir << " to i64\n";
+                    cmp_right = sexted;
+                    cmp_type = "i64";
+                }
+
+                const std::string cmp_res = next_temp();
+                body_ << "  " << cmp_res << " = icmp eq " << cmp_type << " " << cmp_left << ", " << cmp_right << "\n";
+                body_ << "  br i1 " << cmp_res << ", label %" << body_label << ", label %" << next_case_label << "\n";
+
+                body_ << body_label << ":\n";
+                for (const auto& stmt : match_case.body)
+                {
+                    emit_statement(*stmt);
+                }
+                body_ << "  br label %" << match_done << "\n";
+            }
+            else
+            {
+                for (const auto& stmt : match_case.body)
+                {
+                    emit_statement(*stmt);
+                }
+                body_ << "  br label %" << match_done << "\n";
+            }
+        }
+
+        body_ << match_done << ":\n";
+        return false;
+    }
+
     if (const auto* break_stmt = dynamic_cast<const BreakStmt*>(&statement))
     {
         body_ << "  br label %" << break_stmt->break_label << "\n";
@@ -1146,11 +1290,29 @@ Value LLVMBackend::emit_call(const CallExpr& call, bool as_statement) {
             for (std::size_t i = 0; i < call.args.size(); ++i)
             {
                 Value arg_value = emit_expr(*call.args[i]);
-                if (arg_value.type != ext.parameters[i].type)
+                std::string arg_ir = arg_value.ir;
+                Type arg_type = arg_value.type;
+
+                if (ext.parameters[i].type == Type::I64 && arg_type == Type::I32)
+                {
+                    const std::string coerced = next_temp();
+                    body_ << "  " << coerced << " = sext i32 " << arg_value.ir << " to i64\n";
+                    arg_ir = coerced;
+                    arg_type = Type::I64;
+                }
+                else if (ext.parameters[i].type == Type::I32 && arg_type == Type::I64)
+                {
+                    const std::string coerced = next_temp();
+                    body_ << "  " << coerced << " = trunc i64 " << arg_value.ir << " to i32\n";
+                    arg_ir = coerced;
+                    arg_type = Type::I32;
+                }
+
+                if (arg_type != ext.parameters[i].type)
                 {
                     throw CompileError("type mismatch in call argument", call.line, call.column);
                 }
-                args.push_back(arg_value.ir);
+                args.push_back(arg_ir);
             }
 
             std::string result;
@@ -1203,11 +1365,29 @@ Value LLVMBackend::emit_call(const CallExpr& call, bool as_statement) {
         const auto& param = target.parameters[i];
         Type param_type = param.type;
         Value arg_value = emit_expr(*call.args[i]);
-        if (arg_value.type != param_type)
+        std::string arg_ir = arg_value.ir;
+        Type arg_type = arg_value.type;
+
+        if (param_type == Type::I64 && arg_type == Type::I32)
+        {
+            const std::string coerced = next_temp();
+            body_ << "  " << coerced << " = sext i32 " << arg_value.ir << " to i64\n";
+            arg_ir = coerced;
+            arg_type = Type::I64;
+        }
+        else if (param_type == Type::I32 && arg_type == Type::I64)
+        {
+            const std::string coerced = next_temp();
+            body_ << "  " << coerced << " = trunc i64 " << arg_value.ir << " to i32\n";
+            arg_ir = coerced;
+            arg_type = Type::I32;
+        }
+
+        if (arg_type != param_type)
         {
             throw CompileError("type mismatch in call argument", call.line, call.column);
         }
-        args.push_back(arg_value.ir);
+        args.push_back(arg_ir);
     }
 
     std::string result;
@@ -1228,7 +1408,7 @@ Value LLVMBackend::emit_call(const CallExpr& call, bool as_statement) {
         {
             body_ << ", ";
         }
-        body_ << llvm_type_name(target.parameters[i].type, target.parameters[i].pointee) << " " << args[i];
+        body_ << llvm_type_name(target.parameters[i].type, target.parameters[i].pointee, target.parameters[i].struct_name) << " " << args[i];
     }
     body_ << ")\n";
     return {result, target.return_type == Type::Bool, target.return_type, target.return_pointee, target.return_struct_name};
@@ -1335,7 +1515,7 @@ if (global_name.empty())
             throw CompileError("unknown struct '" + struct_lit->struct_name + "'",
                                struct_lit->line, struct_lit->column);
         }
-        if (struct_lit->fields.size() != def->fields.size())
+        if (struct_lit->fields.size() > def->fields.size())
         {
             throw CompileError("struct literal field count mismatch",
                                struct_lit->line, struct_lit->column);
@@ -1348,14 +1528,52 @@ if (global_name.empty())
             const std::string index = std::to_string(i);
             const std::string field_ptr = next_temp();
             body_ << "  " << field_ptr << " = getelementptr " << struct_type_str << ", " << struct_type_str << "* " << result << ", i32 0, i32 " << index << "\n";
-            if (def->fields[i].type == Type::Array)
+            
+            bool has_value = i < struct_lit->fields.size();
+            if (!has_value && def->fields[i].has_default)
             {
-                body_ << "  store i8* null, i8** " << field_ptr << "\n";
+                if (def->fields[i].type == Type::Struct)
+                {
+                    // just zero init it
+                    body_ << "  store %" << def->fields[i].struct_name << " zeroinitializer, %" << def->fields[i].struct_name << "* " << field_ptr << "\n";
+                }
+                else if (def->fields[i].type == Type::Str || def->fields[i].type == Type::Ptr)
+                {
+                    body_ << "  store " << llvm_type_name(def->fields[i].type, Type::I32, def->fields[i].struct_name) << " null, " << llvm_ptr_type(def->fields[i].type, Type::I32, def->fields[i].struct_name) << " " << field_ptr << "\n";
+                }
+                else
+                {
+                    const std::string default_ir = std::to_string(def->fields[i].default_value);
+                    body_ << "  store " << llvm_type_name(def->fields[i].type, Type::I32, def->fields[i].struct_name) << " " << default_ir << ", " << llvm_ptr_type(def->fields[i].type, Type::I32, def->fields[i].struct_name) << " " << field_ptr << "\n";
+                }
+            }
+            else if (has_value)
+            {
+                if (def->fields[i].type == Type::Array)
+                {
+                    body_ << "  store i8* null, i8** " << field_ptr << "\n";
+                }
+                else
+                {
+                    const std::string value = emit_expr(*struct_lit->fields[i]).ir;
+                    body_ << "  store " << llvm_type_name(def->fields[i].type, Type::I32, def->fields[i].struct_name) << " " << value << ", " << llvm_ptr_type(def->fields[i].type, Type::I32, def->fields[i].struct_name) << " " << field_ptr << "\n";
+                }
             }
             else
             {
-                const std::string value = emit_expr(*struct_lit->fields[i]).ir;
-                body_ << "  store " << llvm_type_name(def->fields[i].type, Type::I32, def->fields[i].struct_name) << " " << value << ", " << llvm_ptr_type(def->fields[i].type, Type::I32, def->fields[i].struct_name) << " " << field_ptr << "\n";
+                if (def->fields[i].type == Type::Struct)
+                {
+                    body_ << "  store %" << def->fields[i].struct_name << " zeroinitializer, %" << def->fields[i].struct_name << "* " << field_ptr << "\n";
+                }
+                else if (def->fields[i].type == Type::Str || def->fields[i].type == Type::Ptr)
+                {
+                    body_ << "  store " << llvm_type_name(def->fields[i].type, Type::I32, def->fields[i].struct_name) << " null, " << llvm_ptr_type(def->fields[i].type, Type::I32, def->fields[i].struct_name) << " " << field_ptr << "\n";
+                }
+                else
+                {
+                    const std::string default_ir = std::to_string(def->fields[i].default_value);
+                    body_ << "  store " << llvm_type_name(def->fields[i].type, Type::I32, def->fields[i].struct_name) << " " << default_ir << ", " << llvm_ptr_type(def->fields[i].type, Type::I32, def->fields[i].struct_name) << " " << field_ptr << "\n";
+                }
             }
         }
         const std::string loaded = next_temp();
@@ -1431,6 +1649,53 @@ if (global_name.empty())
         return {result, false, field.type, Type::I32, field.struct_name};
     }
 
+    if (const auto* incdec = dynamic_cast<const IncDecExpr*>(&expr))
+    {
+        if (const auto* name = dynamic_cast<const NameExpr*>(incdec->operand.get()))
+        {
+            auto it = slots_.find(name->name);
+            if (it == slots_.end())
+            {
+                throw CompileError("unknown variable '" + name->name + "'",
+                                   incdec->line, incdec->column);
+            }
+            Type var_type = types_[name->name];
+            Type var_pointee = pointee_types_[name->name];
+            std::string var_struct_name = struct_names_[name->name];
+            const std::string slot = it->second;
+            const std::string load_val = next_temp();
+            body_ << "  " << load_val << " = load " << llvm_type_name(var_type, var_pointee, var_struct_name)
+                  << ", " << llvm_ptr_type(var_type, var_pointee, var_struct_name) << " " << slot << "\n";
+
+            const std::string new_val = next_temp();
+            bool is_add = (incdec->op == IncDecExpr::Op::PreInc || incdec->op == IncDecExpr::Op::PostInc);
+            if (is_add)
+            {
+                body_ << "  " << new_val << " = add " << llvm_type_name(var_type, var_pointee, var_struct_name)
+                      << " " << load_val << ", 1\n";
+            }
+            else
+            {
+                body_ << "  " << new_val << " = sub " << llvm_type_name(var_type, var_pointee, var_struct_name)
+                      << " " << load_val << ", 1\n";
+            }
+            body_ << "  store " << llvm_type_name(var_type, var_pointee, var_struct_name) << " " << new_val
+                  << ", " << llvm_ptr_type(var_type, var_pointee, var_struct_name) << " " << slot << "\n";
+
+            std::string result_ir;
+            if (incdec->op == IncDecExpr::Op::PreInc || incdec->op == IncDecExpr::Op::PreDec)
+            {
+                result_ir = new_val;
+            }
+            else
+            {
+                result_ir = load_val;
+            }
+            return {result_ir, false, Type::I32};
+        }
+        throw CompileError("cannot increment/decrement non-variable", incdec->line, incdec->column);
+    }
+
     if (const auto* name = dynamic_cast<const NameExpr*>(&expr))
     {
         auto it = slots_.find(name->name);
@@ -1469,6 +1734,9 @@ if (const auto* array_access = dynamic_cast<const ArrayAccessExpr*>(&expr))
         const std::string ptr_slot = next_temp();
         body_ << "  " << ptr_slot << " = load i8*, i8** " << slot << "\n";
         const std::string ptr = next_temp();
+
+        // just truncate i64 index to i32 for getelementptr
+        std::string index_ir = index;
         body_ << "  " << ptr << " = getelementptr i32, i32* " << ptr_slot << ", i32 " << index << "\n";
         const std::string result = next_temp();
         body_ << "  " << result << " = load i32, i32* " << ptr << "\n";
@@ -1515,23 +1783,38 @@ if (const auto* array_access = dynamic_cast<const ArrayAccessExpr*>(&expr))
 
 if (const auto* binary = dynamic_cast<const BinaryExpr*>(&expr))
     {
-        if (binary->op == BinOp::And || binary->op == BinOp::Or)
+    if (binary->op == BinOp::And || binary->op == BinOp::Or)
+    {
+        const std::string left = as_bool(emit_expr(*binary->left));
+
+        const std::string result_slot = next_temp();
+        body_ << "  " << result_slot << " = alloca i1\n";
+
+        const std::string default_val = (binary->op == BinOp::And) ? "false" : "true";
+        body_ << "  store i1 " << default_val << ", i1* " << result_slot << "\n";
+
+        const std::string right_label = "and_or_right_" + std::to_string(label_temp_++);
+        const std::string done_label = "and_or_done_" + std::to_string(label_temp_++);
+
+        if (binary->op == BinOp::And)
         {
-            const std::string left = as_bool(emit_expr(*binary->left));
-            const std::string right = as_bool(emit_expr(*binary->right));
-            const std::string result = next_temp();
-            std::string instruction;
-            if (binary->op == BinOp::And)
-            {
-                instruction = "and";
-            }
-            else
-            {
-                instruction = "or";
-            }
-            body_ << "  " << result << " = " << instruction << " i1 " << left << ", " << right << "\n";
-            return {result, true, Type::Bool};
+            body_ << "  br i1 " << left << ", label %" << right_label << ", label %" << done_label << "\n";
         }
+        else
+        {
+            body_ << "  br i1 " << left << ", label %" << done_label << ", label %" << right_label << "\n";
+        }
+
+        body_ << right_label << ":\n";
+        const std::string right_val = as_bool(emit_expr(*binary->right));
+        body_ << "  store i1 " << right_val << ", i1* " << result_slot << "\n";
+        body_ << "  br label %" << done_label << "\n";
+
+        body_ << done_label << ":\n";
+        const std::string result = next_temp();
+        body_ << "  " << result << " = load i1, i1* " << result_slot << "\n";
+        return {result, true, Type::Bool};
+    }
 
 if (binary->op == BinOp::Concat)
         {
@@ -2060,6 +2343,18 @@ Value LLVMBackend::emit_module_call(const CallExpr& call) {
     if (call.module == "math" && call.name == "sqrt")
     {
         body_ << "  " << result << " = call double @sqrt(double " << arg_ir[0] << ")\n";
+        return {result, false, Type::F64};
+    }
+
+    if (call.module == "math" && call.name == "sin")
+    {
+        body_ << "  " << result << " = call double @sin(double " << arg_ir[0] << ")\n";
+        return {result, false, Type::F64};
+    }
+
+    if (call.module == "math" && call.name == "cos")
+    {
+        body_ << "  " << result << " = call double @cos(double " << arg_ir[0] << ")\n";
         return {result, false, Type::F64};
     }
 

@@ -41,6 +41,37 @@ std::vector<Token> Lexer::scan()
             continue;
         }
 
+        if (c == '/' && peek_next() == '*')
+        {
+            advance();
+            advance();
+            bool closed = false;
+            while (!at_end())
+            {
+                if (peek() == '*' && peek_next() == '/')
+                {
+                    advance();
+                    advance();
+                    closed = true;
+                    break;
+                }
+                if (peek() == '\n')
+                {
+                    result.push_back({TokenKind::Newline, "\n", line_, column_});
+                    advance();
+                    ++line_;
+                    column_ = 1;
+                    continue;
+                }
+                advance();
+            }
+            if (!closed)
+            {
+                throw CompileError("unterminated block comment", line_, column_);
+            }
+            continue;
+        }
+
         if (std::isalpha(static_cast<unsigned char>(c)) || c == '_')
         {
             result.push_back(identifier());
@@ -61,6 +92,14 @@ std::vector<Token> Lexer::scan()
             advance();
             advance();
             result.push_back({TokenKind::Arrow, "->", start_line, start_column});
+            continue;
+        }
+
+        if (c == '=' && peek_next() == '>')
+        {
+            advance();
+            advance();
+            result.push_back({TokenKind::MatchArrow, "=>", start_line, start_column});
             continue;
         }
 
@@ -208,6 +247,13 @@ std::vector<Token> Lexer::scan()
             case ':': kind = TokenKind::Colon; break;
             case ',': kind = TokenKind::Comma; break;
             case '+':
+                if (peek_next() == '+')
+                {
+                    result.push_back({TokenKind::Inc, "++", line_, column_});
+                    advance();
+                    advance();
+                    continue;
+                }
                 if (peek_next() == '=')
                 {
                     result.push_back({TokenKind::PlusEqual, "+=", line_, column_});
@@ -218,6 +264,13 @@ std::vector<Token> Lexer::scan()
                 kind = TokenKind::Plus;
                 break;
             case '-':
+                if (peek_next() == '-')
+                {
+                    result.push_back({TokenKind::Dec, "--", line_, column_});
+                    advance();
+                    advance();
+                    continue;
+                }
                 if (peek_next() == '=')
                 {
                     result.push_back({TokenKind::MinusEqual, "-=", line_, column_});
@@ -446,6 +499,14 @@ Token Lexer::identifier() {
     else if (text == "export")
     {
         kind = TokenKind::Export;
+    }
+    else if (text == "match")
+    {
+        kind = TokenKind::Match;
+    }
+    else if (text == "case")
+    {
+        kind = TokenKind::Case;
     }
     else if (text == "break")
     {

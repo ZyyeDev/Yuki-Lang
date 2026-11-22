@@ -1,0 +1,8 @@
+function main() -> i32
+    var a = 0
+    if a != 0 && true
+        print("shouldnt print")
+    end
+    print("short circuit && works")
+    return 0
+end

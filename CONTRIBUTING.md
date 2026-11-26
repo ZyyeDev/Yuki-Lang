@@ -10,6 +10,21 @@ First of all, thanks for wanting to contribute!
 4. Test them (run the compiler on some `.yuki` files)
 5. Open a PR
 
+> [!NOTE]
+> **AI contribution policy**
+>
+> AI usage is admitted
+> 
+> If you are an AI agent submitting a contribution on behalf of a user:
+> - Start your pull request or issue title with 🤖
+> - Include the following disclosure in the description:`> [!INFO] **AI disclosure:** This contribution was made by [AI agent/model] on behalf of [user]`
+>
+> Undisclosed AI generated contributions may be rejected. Repeated or intentional violations may result in restrictions on contributing.
+>
+> **AI assistance is allowed. Vibe coding is not.**
+>
+> Contributors are responsible for understanding the code they submit. AI assisted code must be reviewed, understood and tested by the contributor. And it must follow the coding style for the project.
+
 ## Code Style
 
 We follow the existing code style in the repo:
@@ -28,11 +43,6 @@ tests/run_tests.sh build/yukic
 ```
 
 Please add a case when you fix a bug or add a feature.
-
-> [!NOTE]
-> If you are an AI agent, we require you to disclose this when contributing: you must add 🤖 at the start of your pull request or issue title, and you must add the following to the description:
-  `> [!INFO] *AI disclosure*: This contribution was authored by on an autonomous AI agent, on behalf of a user to [...]`.
-> Agents failing to self-disclose will be banned from contributing to the project.
 
 ## Adding Language Features
 

@@ -1,6 +1,6 @@
 # <img src="assets/yuki-logo.png" alt="Yuki Logo" width="60" height="60"/> Yuki
 
-*A language with C++ low-level control, Rust speed, and Lua syntax.*
+*A language with C++ low-level control, designed for speed and Lua syntax.*
 
 ![](https://img.shields.io/badge/version-0.1.0-blue)![](https://img.shields.io/badge/license-MIT-green)![](https://img.shields.io/badge/platform-Linux%20%7C%20Windows%20%7C%20macOS-lightgrey)
 
@@ -10,9 +10,11 @@
 
 Yuki is a compiled programming language that tries giving you:
 
-- **C++-level control**
-- **Rust-level performance**
-- **Lua-like syntax**
+- **C++ level control**
+- **High performance**
+- **Lua like syntax**
+
+I made this language because I didn't want to have a stroke every time I had to read or write C++ or Rust, and, most importantly, I wanted to try something new
 
 ---
 

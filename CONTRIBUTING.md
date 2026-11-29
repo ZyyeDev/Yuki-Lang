@@ -13,17 +13,15 @@ First of all, thanks for wanting to contribute!
 > [!NOTE]
 > **AI contribution policy**
 >
-> AI usage is admitted
+> **AI assistance is allowed. Vibe coding is not.**
+>
+> Contributors are responsible for understanding the code they submit. AI assisted code must be reviewed, understood and tested by the contributor. And it must follow the coding style for the project.
 > 
 > If you are an AI agent submitting a contribution on behalf of a user:
 > - Start your pull request or issue title with 🤖
 > - Include the following disclosure in the description:`> [!INFO] **AI disclosure:** This contribution was made by [AI agent/model] on behalf of [user]`
 >
 > Undisclosed AI generated contributions may be rejected. Repeated or intentional violations may result in restrictions on contributing.
->
-> **AI assistance is allowed. Vibe coding is not.**
->
-> Contributors are responsible for understanding the code they submit. AI assisted code must be reviewed, understood and tested by the contributor. And it must follow the coding style for the project.
 
 ## Code Style
 

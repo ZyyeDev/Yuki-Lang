@@ -212,6 +212,8 @@ std::string LLVMBackend::generate_ir() {
     out << "declare i32 @abs(i32)\n";
     out << "declare double @pow(double, double)\n";
     out << "declare i32 @atoi(i8*)\n";
+    out << "declare i8* @realloc(i8*, i64)\n";
+    out << "declare void @memcpy(i8*, i8*, i64)\n";
     out << "@.yuki_fs_mode_r = private unnamed_addr constant [2 x i8] c\"r\\00\"\n";
     out << "@.yuki_fs_mode_w = private unnamed_addr constant [2 x i8] c\"w\\00\"\n";
     out << "@.yuki_fmt_cat = private unnamed_addr constant [5 x i8] c\"%s%s\\00\"\n";
@@ -2148,25 +2150,89 @@ if (binary->op == BinOp::Concat)
     if (const auto* method_call = dynamic_cast<const MethodCallExpr*>(&expr))
     {
         Value obj_value = emit_expr(*method_call->object);
-        if (obj_value.type != Type::Str)
+        if (obj_value.type == Type::Str)
         {
-            throw CompileError("method call on non-string", method_call->line, method_call->column);
-        }
-        if (method_call->method == "length")
-        {
-            if (method_call->args.size() != 0)
+            if (method_call->method == "length")
             {
-                throw CompileError("string.length expects no arguments",
-                                   method_call->line, method_call->column);
+                if (method_call->args.size() != 0)
+                {
+                    throw CompileError("string.length expects no arguments",
+                                       method_call->line, method_call->column);
+                }
+                const std::string len = next_temp();
+                body_ << "  " << len << " = call i64 @strlen(i8* " << obj_value.ir << ")\n";
+                const std::string len_i32 = next_temp();
+                body_ << "  " << len_i32 << " = trunc i64 " << len << " to i32\n";
+                return {len_i32, false, Type::I32};
             }
-            const std::string len = next_temp();
-            body_ << "  " << len << " = call i64 @strlen(i8* " << obj_value.ir << ")\n";
-            const std::string len_i32 = next_temp();
-            body_ << "  " << len_i32 << " = trunc i64 " << len << " to i32\n";
-            return {len_i32, false, Type::I32};
+            throw CompileError("unknown string method '" + method_call->method + "'",
+                               method_call->line, method_call->column);
         }
-        throw CompileError("unknown string method '" + method_call->method + "'",
-                           method_call->line, method_call->column);
+        if (obj_value.type == Type::Array)
+        {
+            if (method_call->method == "len")
+            {
+                if (method_call->args.size() != 0)
+                {
+                    throw CompileError("array.len expects no arguments",
+                                       method_call->line, method_call->column);
+                }
+                if (const auto* name = dynamic_cast<const NameExpr*>(method_call->object.get()))
+                {
+                    auto it = array_lengths_.find(name->name);
+                    if (it == array_lengths_.end())
+                    {
+                        throw CompileError("unknown array '" + name->name + "'",
+                                           method_call->line, method_call->column);
+                    }
+                    return {std::to_string(it->second), false, Type::I32};
+                }
+                throw CompileError("array.len expects a variable", method_call->line, method_call->column);
+            }
+            if (method_call->method == "push")
+            {
+                if (method_call->args.size() != 1)
+                {
+                    throw CompileError("array.push expects one argument",
+                                       method_call->line, method_call->column);
+                }
+                if (const auto* name = dynamic_cast<const NameExpr*>(method_call->object.get()))
+                {
+                    auto it = array_lengths_.find(name->name);
+                    if (it == array_lengths_.end())
+                    {
+                        throw CompileError("unknown array '" + name->name + "'",
+                                           method_call->line, method_call->column);
+                    }
+                    const std::int32_t current_len = it->second;
+                    const std::int32_t new_len = current_len + 1;
+                    const std::string slot = slot_for(name->name, Type::Array, Type::I32);
+                    const std::string loaded_ptr = next_temp();
+                    body_ << "  " << loaded_ptr << " = load i8*, i8** " << slot << "\n";
+                    const std::string new_size = std::to_string(new_len * 4);
+                    const std::string new_ptr = next_temp();
+                    body_ << "  " << new_ptr << " = call i8* @realloc(i8* " << loaded_ptr << ", i64 " << new_size << ")\n";
+                    body_ << "  store i8* " << new_ptr << ", i8** " << slot << "\n";
+                    const std::string elem_ptr = next_temp();
+                    body_ << "  " << elem_ptr << " = getelementptr i32, i32* " << new_ptr << ", i32 " << current_len << "\n";
+                    Value arg_value = emit_expr(*method_call->args[0]);
+                    std::string arg_ir = arg_value.ir;
+                    if (arg_value.type == Type::I64)
+                    {
+                        const std::string truncated = next_temp();
+                        body_ << "  " << truncated << " = trunc i64 " << arg_ir << " to i32\n";
+                        arg_ir = truncated;
+                    }
+                    body_ << "  store i32 " << arg_ir << ", i32* " << elem_ptr << "\n";
+                    array_lengths_[name->name] = new_len;
+                    return {std::to_string(new_len), false, Type::I32};
+                }
+                throw CompileError("array.push expects a variable", method_call->line, method_call->column);
+            }
+            throw CompileError("unknown array method '" + method_call->method + "'",
+                               method_call->line, method_call->column);
+        }
+        throw CompileError("method call on non-string/non-array", method_call->line, method_call->column);
     }
 
     if (const auto* call = dynamic_cast<const CallExpr*>(&expr))

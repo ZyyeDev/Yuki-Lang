@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(YukiCompiler VERSION 0.1.0 LANGUAGES CXX)
+project(YukiCompiler VERSION 0.1.0 LANGUAGES C CXX)
 
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(CMAKE_CXX_STANDARD 20)

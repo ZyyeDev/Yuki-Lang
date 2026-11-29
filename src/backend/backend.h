@@ -35,7 +35,6 @@ private:
     std::unordered_map<std::string, Type> pointee_types_;
     std::unordered_map<std::string, std::string> struct_names_;
     std::unordered_map<std::string, std::string> strings_;
-    std::unordered_map<std::string, std::int32_t> array_lengths_;
     std::unordered_set<std::string> consts_;
     std::ostringstream allocas_;
     std::ostringstream body_;

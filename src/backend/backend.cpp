@@ -340,6 +340,12 @@ std::string LLVMBackend::as_i32(const Value& value) {
         body_ << "  " << result << " = zext i1 " << value.ir << " to i32\n";
         return result;
     }
+    if (value.type == Type::I64)
+    {
+        const std::string result = next_temp();
+        body_ << "  " << result << " = trunc i64 " << value.ir << " to i32\n";
+        return result;
+    }
     return value.ir;
 }
 
@@ -663,7 +669,6 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
             }
             else
             {
-                // Cannot coerce; store with the value's actual type instead.
                 store_type = value.type;
                 types_[decl->name] = value.type;
                 pointee_types_[decl->name] = value.pointee;
@@ -681,15 +686,26 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
 
     if (const auto* arr_decl = dynamic_cast<const ArrayDeclStmt*>(&statement))
     {
+        if (arr_decl->size < 0)
+        {
+            throw CompileError("array size cannot be negative", arr_decl->line, arr_decl->column);
+        }
         types_[arr_decl->name] = Type::Array;
         pointee_types_[arr_decl->name] = Type::I32;
-        array_lengths_[arr_decl->name] = arr_decl->size;
         const std::string slot = slot_for(arr_decl->name, Type::Array, Type::I32);
-        const std::string size_str = std::to_string(arr_decl->size);
-        body_ << "  %" << arr_decl->name << ".data = alloca [" << size_str << " x i32]\n";
-        const std::string arr_ptr = next_temp();
-        body_ << "  " << arr_ptr << " = bitcast [" << size_str << " x i32]* %" << arr_decl->name << ".data to i8*\n";
-        body_ << "  store i8* " << arr_ptr << ", i8** " << slot << "\n";
+        // Arrays are heap blocks, the slot stores the address of the first element, so existing indexing
+        // syntax remains unchanged while realloc always receives heap memory
+        const std::int64_t bytes = (static_cast<std::int64_t>(arr_decl->size) + 1) * 4;
+        const std::string allocation = next_temp();
+        body_ << "  " << allocation << " = call i8* @malloc(i64 " << bytes << ")\n";
+        const std::string base = next_temp();
+        body_ << "  " << base << " = bitcast i8* " << allocation << " to i32*\n";
+        body_ << "  store i32 " << arr_decl->size << ", i32* " << base << "\n";
+        const std::string data = next_temp();
+        body_ << "  " << data << " = getelementptr i32, i32* " << base << ", i32 1\n";
+        const std::string data_i8 = next_temp();
+        body_ << "  " << data_i8 << " = bitcast i32* " << data << " to i8*\n";
+        body_ << "  store i8* " << data_i8 << ", i8** " << slot << "\n";
         if (arr_decl->is_const)
         {
             consts_.insert(arr_decl->name);
@@ -800,6 +816,8 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
         const std::string slot = slot_for(arr_assign->name, Type::Array, Type::I32);
         const std::string ptr_slot = next_temp();
         body_ << "  " << ptr_slot << " = load i8*, i8** " << slot << "\n";
+        const std::string data = next_temp();
+        body_ << "  " << data << " = bitcast i8* " << ptr_slot << " to i32*\n";
         const std::string ptr = next_temp();
         std::string index_final = index_ir;
         if (index_type == Type::I64)
@@ -816,7 +834,7 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
             body_ << trunc_line;
             value_ir = truncated;
         }
-        body_ << "  " << ptr << " = getelementptr i32, i32* " << ptr_slot << ", i32 " << index_final << "\n";
+        body_ << "  " << ptr << " = getelementptr i32, i32* " << data << ", i32 " << index_final << "\n";
         body_ << "  store i32 " << value_ir << ", i32* " << ptr << "\n";
         return false;
     }
@@ -1033,19 +1051,12 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
         const std::string end_label = for_in_stmt->end_label;
         const std::string inc_label = for_in_stmt->inc_label;
 
-        auto len_it = array_lengths_.find(for_in_stmt->array_name);
-        if (len_it == array_lengths_.end())
+        if (!types_.count(for_in_stmt->array_name) || types_[for_in_stmt->array_name] != Type::Array)
         {
             throw CompileError("cannot iterate over non-array '" + for_in_stmt->array_name + "'",
                                for_in_stmt->line, for_in_stmt->column);
         }
-        const int32_t len = len_it->second;
-
         const std::string slot = slot_for(for_in_stmt->array_name, Type::Array, Type::I32);
-        const std::string ptr_slot = next_temp();
-        body_ << "  " << ptr_slot << " = load i8*, i8** " << slot << "\n";
-        const std::string arr_ptr = next_temp();
-        body_ << "  " << arr_ptr << " = bitcast i8* " << ptr_slot << " to i32*\n";
 
         
         std::string index_slot;
@@ -1067,13 +1078,21 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
         body_ << loop_label << ":\n";
         const std::string i_val = next_temp();
         body_ << "  " << i_val << " = load i32, i32* " << index_slot << "\n";
+        const std::string data_i8 = next_temp();
+        body_ << "  " << data_i8 << " = load i8*, i8** " << slot << "\n";
+        const std::string data = next_temp();
+        body_ << "  " << data << " = bitcast i8* " << data_i8 << " to i32*\n";
+        const std::string header = next_temp();
+        body_ << "  " << header << " = getelementptr i32, i32* " << data << ", i32 -1\n";
+        const std::string len = next_temp();
+        body_ << "  " << len << " = load i32, i32* " << header << "\n";
         const std::string cond = next_temp();
         body_ << "  " << cond << " = icmp slt i32 " << i_val << ", " << len << "\n";
         body_ << "  br i1 " << cond << ", label %" << body_label << ", label %" << end_label << "\n";
 
         body_ << body_label << ":\n";
         const std::string elem_ptr = next_temp();
-        body_ << "  " << elem_ptr << " = getelementptr i32, i32* " << arr_ptr << ", i32 " << i_val << "\n";
+        body_ << "  " << elem_ptr << " = getelementptr i32, i32* " << data << ", i32 " << i_val << "\n";
         const std::string elem_val = next_temp();
         body_ << "  " << elem_val << " = load i32, i32* " << elem_ptr << "\n";
 
@@ -1493,20 +1512,31 @@ if (global_name.empty())
             }
         }
 
+        if (element_type != Type::I32 && element_type != Type::I64 && element_type != Type::Bool)
+        {
+            throw CompileError("array literals currently support integer elements only",
+                               arr_literal->line, arr_literal->column);
+        }
+        const std::string allocation = next_temp();
+        const std::int64_t bytes = (static_cast<std::int64_t>(arr_literal->elements.size()) + 1) * 4;
+        body_ << "  " << allocation << " = call i8* @malloc(i64 " << bytes << ")\n";
+        const std::string base = next_temp();
+        body_ << "  " << base << " = bitcast i8* " << allocation << " to i32*\n";
+        body_ << "  store i32 " << arr_literal->elements.size() << ", i32* " << base << "\n";
         const std::string result = next_temp();
-        const std::string size = std::to_string(arr_literal->elements.size());
-        body_ << "  " << result << " = alloca [" << size << " x " << llvm_type_name(element_type, element_type) << "]\n";
-        
+        body_ << "  " << result << " = getelementptr i32, i32* " << base << ", i32 1\n";
         for (std::size_t i = 0; i < arr_literal->elements.size(); ++i)
         {
-            const std::string value = emit_expr(*arr_literal->elements[i]).ir;
+            const Value element = emit_expr(*arr_literal->elements[i]);
+            const std::string value = as_i32(element);
             const std::string index = std::to_string(i);
             const std::string ptr = next_temp();
-            body_ << "  " << ptr << " = getelementptr [" << size << " x " << llvm_type_name(element_type, element_type) << "], " << llvm_ptr_type(element_type, element_type) << " " << result << ", i32 0, i32 " << index << "\n";
-            body_ << "  store " << llvm_type_name(element_type, element_type) << " " << value << ", " << llvm_ptr_type(element_type, element_type) << " " << ptr << "\n";
+            body_ << "  " << ptr << " = getelementptr i32, i32* " << result << ", i32 " << index << "\n";
+            body_ << "  store i32 " << value << ", i32* " << ptr << "\n";
         }
-        
-        return {result, false, Type::Array};
+        const std::string result_i8 = next_temp();
+        body_ << "  " << result_i8 << " = bitcast i32* " << result << " to i8*\n";
+        return {result_i8, false, Type::Array};
     }
 
     if (const auto* struct_lit = dynamic_cast<const StructLiteralExpr*>(&expr))
@@ -1716,7 +1746,8 @@ if (global_name.empty())
 
 if (const auto* array_access = dynamic_cast<const ArrayAccessExpr*>(&expr))
     {
-        const std::string index = emit_expr(*array_access->index).ir;
+        const Value index_value = emit_expr(*array_access->index);
+        const std::string index = as_i32(index_value);
         Type var_type = types_[array_access->name];
         std::string var_struct_name = struct_names_[array_access->name];
         if (var_type == Type::Str)
@@ -1735,11 +1766,10 @@ if (const auto* array_access = dynamic_cast<const ArrayAccessExpr*>(&expr))
         const std::string slot = slot_for(array_access->name, Type::Array, Type::I32);
         const std::string ptr_slot = next_temp();
         body_ << "  " << ptr_slot << " = load i8*, i8** " << slot << "\n";
+        const std::string data = next_temp();
+        body_ << "  " << data << " = bitcast i8* " << ptr_slot << " to i32*\n";
         const std::string ptr = next_temp();
-
-        // just truncate i64 index to i32 for getelementptr
-        std::string index_ir = index;
-        body_ << "  " << ptr << " = getelementptr i32, i32* " << ptr_slot << ", i32 " << index << "\n";
+        body_ << "  " << ptr << " = getelementptr i32, i32* " << data << ", i32 " << index << "\n";
         const std::string result = next_temp();
         body_ << "  " << result << " = load i32, i32* " << ptr << "\n";
         return {result, false, Type::I32};
@@ -2179,13 +2209,18 @@ if (binary->op == BinOp::Concat)
                 }
                 if (const auto* name = dynamic_cast<const NameExpr*>(method_call->object.get()))
                 {
-                    auto it = array_lengths_.find(name->name);
-                    if (it == array_lengths_.end())
+                    if (!types_.count(name->name) || types_[name->name] != Type::Array)
                     {
                         throw CompileError("unknown array '" + name->name + "'",
                                            method_call->line, method_call->column);
                     }
-                    return {std::to_string(it->second), false, Type::I32};
+                    const std::string data = next_temp();
+                    body_ << "  " << data << " = bitcast i8* " << obj_value.ir << " to i32*\n";
+                    const std::string header = next_temp();
+                    body_ << "  " << header << " = getelementptr i32, i32* " << data << ", i32 -1\n";
+                    const std::string length = next_temp();
+                    body_ << "  " << length << " = load i32, i32* " << header << "\n";
+                    return {length, false, Type::I32};
                 }
                 throw CompileError("array.len expects a variable", method_call->line, method_call->column);
             }
@@ -2198,34 +2233,46 @@ if (binary->op == BinOp::Concat)
                 }
                 if (const auto* name = dynamic_cast<const NameExpr*>(method_call->object.get()))
                 {
-                    auto it = array_lengths_.find(name->name);
-                    if (it == array_lengths_.end())
+                    if (!types_.count(name->name) || types_[name->name] != Type::Array)
                     {
                         throw CompileError("unknown array '" + name->name + "'",
                                            method_call->line, method_call->column);
                     }
-                    const std::int32_t current_len = it->second;
-                    const std::int32_t new_len = current_len + 1;
+                    Value arg_value = emit_expr(*method_call->args[0]);
+                    const std::string arg_ir = as_i32(arg_value);
                     const std::string slot = slot_for(name->name, Type::Array, Type::I32);
                     const std::string loaded_ptr = next_temp();
                     body_ << "  " << loaded_ptr << " = load i8*, i8** " << slot << "\n";
-                    const std::string new_size = std::to_string(new_len * 4);
+                    const std::string data = next_temp();
+                    body_ << "  " << data << " = bitcast i8* " << loaded_ptr << " to i32*\n";
+                    const std::string header = next_temp();
+                    body_ << "  " << header << " = getelementptr i32, i32* " << data << ", i32 -1\n";
+                    const std::string current_len = next_temp();
+                    body_ << "  " << current_len << " = load i32, i32* " << header << "\n";
+                    const std::string new_len = next_temp();
+                    body_ << "  " << new_len << " = add i32 " << current_len << ", 1\n";
+                    const std::string total_words = next_temp();
+                    body_ << "  " << total_words << " = add i32 " << new_len << ", 1\n";
+                    const std::string total_words_i64 = next_temp();
+                    body_ << "  " << total_words_i64 << " = zext i32 " << total_words << " to i64\n";
+                    const std::string new_size = next_temp();
+                    body_ << "  " << new_size << " = mul i64 " << total_words_i64 << ", 4\n";
+                    const std::string header_i8 = next_temp();
+                    body_ << "  " << header_i8 << " = bitcast i32* " << header << " to i8*\n";
                     const std::string new_ptr = next_temp();
-                    body_ << "  " << new_ptr << " = call i8* @realloc(i8* " << loaded_ptr << ", i64 " << new_size << ")\n";
-                    body_ << "  store i8* " << new_ptr << ", i8** " << slot << "\n";
+                    body_ << "  " << new_ptr << " = call i8* @realloc(i8* " << header_i8 << ", i64 " << new_size << ")\n";
+                    const std::string new_base = next_temp();
+                    body_ << "  " << new_base << " = bitcast i8* " << new_ptr << " to i32*\n";
+                    body_ << "  store i32 " << new_len << ", i32* " << new_base << "\n";
+                    const std::string new_data = next_temp();
+                    body_ << "  " << new_data << " = getelementptr i32, i32* " << new_base << ", i32 1\n";
+                    const std::string new_data_i8 = next_temp();
+                    body_ << "  " << new_data_i8 << " = bitcast i32* " << new_data << " to i8*\n";
+                    body_ << "  store i8* " << new_data_i8 << ", i8** " << slot << "\n";
                     const std::string elem_ptr = next_temp();
-                    body_ << "  " << elem_ptr << " = getelementptr i32, i32* " << new_ptr << ", i32 " << current_len << "\n";
-                    Value arg_value = emit_expr(*method_call->args[0]);
-                    std::string arg_ir = arg_value.ir;
-                    if (arg_value.type == Type::I64)
-                    {
-                        const std::string truncated = next_temp();
-                        body_ << "  " << truncated << " = trunc i64 " << arg_ir << " to i32\n";
-                        arg_ir = truncated;
-                    }
+                    body_ << "  " << elem_ptr << " = getelementptr i32, i32* " << new_data << ", i32 " << current_len << "\n";
                     body_ << "  store i32 " << arg_ir << ", i32* " << elem_ptr << "\n";
-                    array_lengths_[name->name] = new_len;
-                    return {std::to_string(new_len), false, Type::I32};
+                    return {new_len, false, Type::I32};
                 }
                 throw CompileError("array.push expects a variable", method_call->line, method_call->column);
             }

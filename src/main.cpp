@@ -31,8 +31,6 @@ struct Options
     std::string output;
 };
 
-int repl();
-
 struct TempFile
 {
     std::string path;
@@ -497,13 +495,11 @@ int execute(const Options& options) {
     return 0;
 }
 
-
-}
-
 int main(int argc, char** argv) {
     if (argc < 2)
     {
-        return repl();
+        print_usage();
+        return 1;
     }
 
     const std::string first = argv[1];
@@ -546,46 +542,4 @@ int main(int argc, char** argv) {
         std::cerr << "yukic: error: " << error.what() << "" << std::endl;
         return 1;
     }
-}
-
-int repl() {
-    std::cout << "Yuki REPL " << yuki::version << std::endl
-              << "Type 'exit' or 'quit' to leave." << std::endl;
-
-    while (true)
-    {
-        std::cout << "> ";
-        std::cout.flush();
-
-        std::string line;
-        if (!std::getline(std::cin, line))
-        {
-            break;
-        }
-
-        if (line == "exit" || line == "quit")
-        {
-            break;
-        }
-        if (line.empty())
-        {
-            continue;
-        }
-
-        try
-        {
-            std::string ir = compile_string_to_ir(line);
-            std::cout << ir << std::endl;
-        }
-        catch (const yuki::CompileError& error)
-        {
-            std::cerr << "error: " << error.what() << "" << std::endl;
-        }
-        catch (const std::exception& error)
-        {
-            std::cerr << "error: " << error.what() << "" << std::endl;
-        }
-    }
-
-    return 0;
 }

@@ -5,29 +5,79 @@ on:
     tags:
       - 'v*'
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
-        os: [ ubuntu-latest, windows-latest ]
+        os: [ubuntu-latest, windows-latest, macos-latest]
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: Configure CMake
+      - name: Install LLVM/clang (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y clang
+
+      - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 
-      - name: Build
+      - name: Build compiler
         run: cmake --build build --config Release
 
-      # Single-config generators (Linux) put the binary in build/,
-      # Visual Studio puts it in build/Release/.
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
+      - name: Run test suite
+        if: runner.os != 'Windows'
+        run: bash tests/run_tests.sh build/yukic
+
+      - name: Compile and run example
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          build/yukic build examples/fib.yuki -o fib
+          ./fib
+
+      - name: Compile and run example (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          build/Release/yukic.exe build examples/fib.yuki -o fib.exe
+          ./fib.exe
+
+      - name: Stage release binary
+        shell: bash
+        run: |
+          mkdir -p dist
+          mkdir -p package/src/net
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            cp build/Release/yukic.exe package/yukic.exe
+          else
+            cp build/yukic package/yukic
+          fi
+          cp src/net/net.c package/src/net/net.c
+          cmake -E tar cfv "dist/yukic-${RUNNER_OS}.zip" --format=zip package
+
+      - uses: actions/upload-artifact@v4
         with:
           name: yukic-${{ runner.os }}
-          path: |
-            build/yukic
-            build/Release/yukic.exe
+          path: dist/*
           if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: yukic-*
+          path: dist
+          merge-multiple: true
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: gh release create "$TAG_NAME" dist/* --generate-notes

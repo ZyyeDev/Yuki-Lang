@@ -25,8 +25,10 @@ add_executable(yukic
     src/parser/parser.cpp
     src/backend/backend.cpp
     src/cli/cli.cpp
-    src/net/net.c
 )
+
+add_library(yuki_runtime STATIC src/net/net.c)
+set_target_properties(yuki_runtime PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 target_sources(yukic PRIVATE "${BASE_EMBED_H}")
 target_include_directories(yukic PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
@@ -37,6 +39,8 @@ else()
     target_compile_options(yukic PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
-if(MSVC)
-    target_link_libraries(yukic PRIVATE ws2_32)
+if(WIN32)
+    target_link_libraries(yuki_runtime PUBLIC ws2_32)
 endif()
+
+include(cmake/Yuki.cmake)

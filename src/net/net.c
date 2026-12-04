@@ -37,6 +37,14 @@ int fs_mkdir(const char* path) {
 }
 #endif
 
+int fs_exists(const char* path) {
+    FILE* file = fopen(path, "r");
+    if (!file)
+        return 0;
+    fclose(file);
+    return 1;
+}
+
 int net_bind(int s, const char* addr, int port) {
 #ifdef _WIN32
     ensure_winsock();

@@ -201,6 +201,7 @@ std::string LLVMBackend::generate_ir() {
     out << "declare i32 @net_accept(i32)\n";
     out << "declare i8* @fopen(i8*, i8*)\n";
     out << "declare i32 @fclose(i8*)\n";
+    out << "declare i32 @fs_exists(i8*)\n";
     out << "declare i64 @fread(i8*, i64, i64, i8*)\n";
     out << "declare i64 @fwrite(i8*, i64, i64, i8*)\n";
     out << "declare i32 @fseek(i8*, i64, i32)\n";
@@ -795,6 +796,10 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
             else if (var_type == Type::I32 && result_type == Type::I64)
             {
                 body_ << "  " << coerced << " = trunc i64 " << result_ir << " to i32\n";
+            }
+            else if (var_type == Type::I32 && result_type == Type::Bool)
+            {
+                body_ << "  " << coerced << " = zext i1 " << result_ir << " to i32\n";
             }
             else
             {
@@ -2436,14 +2441,10 @@ Value LLVMBackend::emit_module_call(const CallExpr& call) {
 
     if (call.module == "fs" && call.name == "exists")
     {
-        
-        const std::string file = next_temp();
-        const std::string mode_r = next_temp();
-        body_ << "  " << mode_r << " = getelementptr [2 x i8], [2 x i8]* @.yuki_fs_mode_r, i32 0, i32 0\n";
-        body_ << "  " << file << " = call i8* @fopen(i8* " << arg_ir[0] << ", i8* " << mode_r << ")\n";
+        const std::string result = next_temp();
+        body_ << "  " << result << " = call i32 @fs_exists(i8* " << arg_ir[0] << ")\n";
         const std::string exists = next_temp();
-        body_ << "  " << exists << " = icmp ne i8* " << file << ", null\n";
-        body_ << "  call i32 @fclose(i8* " << file << ")\n";
+        body_ << "  " << exists << " = icmp ne i32 " << result << ", 0\n";
         return {exists, true, Type::Bool};
     }
 

@@ -216,7 +216,7 @@ void build_executable(const std::string& input, const std::string& output) {
     std::string link_cmd = "clang " + shell_quote(object_path) + " " + shell_quote(net_obj_path) + " -o " + shell_quote(output);
 
 #ifdef _WIN32
-    link_cmd += " -luser32 -lkernel32 -lucrt -lws2_32";
+    link_cmd += " -luser32 -lkernel32 -lws2_32";
 #endif
 
     if (run_shell(link_cmd) != 0)
@@ -447,7 +447,7 @@ void build_shared(const std::string& input, const std::string& output) {
     std::string link_cmd = "clang -shared " + shell_quote(object_path) + " " + shell_quote(net_obj_path) + " -o " + shell_quote(output);
 
 #ifdef _WIN32
-    link_cmd += " -luser32 -lkernel32 -lucrt -lws2_32";
+    link_cmd += " -luser32 -lkernel32 -lws2_32";
 #endif
 
     if (run_shell(link_cmd) != 0)

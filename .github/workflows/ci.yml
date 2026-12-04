@@ -29,7 +29,7 @@ jobs:
 
       - name: Run test suite
         if: runner.os != 'Windows'
-        run: tests/run_tests.sh build/yukic
+        run: bash tests/run_tests.sh build/yukic
 
       - name: Compile & run example
         if: runner.os != 'Windows'

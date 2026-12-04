@@ -1,7 +1,9 @@
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #ifdef _WIN32
+#include <direct.h>
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #pragma comment(lib, "ws2_32.lib")
@@ -14,6 +16,24 @@ static void ensure_winsock(void) {
         if (WSAStartup(MAKEWORD(2, 2), &wsa) == 0)
             winsock_initialized = 1;
     }
+}
+#endif
+
+char* yuki_tostring(int value) {
+    char* result = (char*)malloc(32);
+    if (result)
+        snprintf(result, 32, "%d", value);
+    return result;
+}
+
+#ifdef _WIN32
+int fs_mkdir(const char* path) {
+    return _mkdir(path);
+}
+#else
+#include <sys/stat.h>
+int fs_mkdir(const char* path) {
+    return mkdir(path, 0777);
 }
 #endif
 

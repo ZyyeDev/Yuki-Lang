@@ -9,7 +9,7 @@ fail=0
 for src in "$DIR"/*.yuki; do
     name="$(basename "$src" .yuki)"
     if [ -f "$DIR/$name.out" ]; then
-        actual="$("$YUKIC" build "$src" -o "$WORK/$name" >/dev/null 2>&1 && "$WORK/$name" 2>&1)"
+        actual="$("$YUKIC" build "$src" -o "$WORK/$name" >/dev/null 2>&1 && (cd "$WORK" && "$WORK/$name" 2>&1))"
         expected="$(cat "$DIR/$name.out")"
     else
         actual="$("$YUKIC" "$src" -o "$WORK/$name.ll" 2>&1 | sed 's|^.*\.yuki:||')"

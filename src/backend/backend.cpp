@@ -184,6 +184,7 @@ std::string LLVMBackend::generate_ir() {
     out << "declare i32 @strcmp(i8*, i8*)\n";
     out << "declare i8* @malloc(i64)\n";
     out << "declare i32 @sprintf(i8*, i8*, ...)\n";
+    out << "declare i8* @yuki_tostring(i32)\n";
     out << "declare i8* @fgets(i8*, i32, i8*)\n";
     out << "@.stdin = external global i8*\n";
     out << "@.yuki_fmt_input = private unnamed_addr constant [3 x i8] c\"%s\\00\"\n";
@@ -205,7 +206,7 @@ std::string LLVMBackend::generate_ir() {
     out << "declare i32 @fseek(i8*, i64, i32)\n";
     out << "declare i64 @ftell(i8*)\n";
     out << "declare void @rewind(i8*)\n";
-    out << "declare i32 @mkdir(i8*)\n";
+    out << "declare i32 @fs_mkdir(i8*)\n";
     out << "declare double @sqrt(double)\n";
     out << "declare double @sin(double)\n";
     out << "declare double @cos(double)\n";
@@ -530,7 +531,7 @@ void LLVMBackend::emit_function(std::ostringstream& out, const Function& functio
         else
         {
             throw CompileError("function '" + function.name +
-                               "' must return a value on every path", function.line, 1);
+                               "' must return an " + std::string(function.return_type == Type::I32 ? "i32" : "value") + " value on every path", function.line, 1);
         }
     }
 
@@ -600,6 +601,12 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
             {
                 const std::string coerced = next_temp();
                 body_ << "  " << coerced << " = trunc i64 " << value.ir << " to i32\n";
+                ret_ir = coerced;
+            }
+            if (ret_type == Type::I32 && value.type == Type::Bool)
+            {
+                const std::string coerced = next_temp();
+                body_ << "  " << coerced << " = zext i1 " << value.ir << " to i32\n";
                 ret_ir = coerced;
             }
             body_ << "  ret " << llvm_type_name(ret_type, current_function_->return_pointee, current_function_->return_struct_name) << " " << ret_ir << "\n";
@@ -2332,14 +2339,9 @@ if (binary->op == BinOp::Concat)
                 throw CompileError("tostring expects an integer argument",
                                    call->line, call->column);
             }
-            const std::string buf = next_temp();
-            const std::string buf_ptr = next_temp();
-            body_ << "  " << buf << " = alloca [32 x i8]\n";
-            body_ << "  " << buf_ptr << " = getelementptr [32 x i8], [32 x i8]* " << buf << ", i32 0, i32 0\n";
-            const std::string fmt = next_temp();
-            body_ << "  " << fmt << " = getelementptr [3 x i8], [3 x i8]* @.yuki_fmt_tostring, i32 0, i32 0\n";
-            body_ << "  call i32 @sprintf(i8* " << buf_ptr << ", i8* " << fmt << ", i32 " << arg.ir << ")\n";
-            return {buf_ptr, false, Type::Str};
+            const std::string result = next_temp();
+            body_ << "  " << result << " = call i8* @yuki_tostring(i32 " << arg.ir << ")\n";
+            return {result, false, Type::Str};
         }
         if (call->name == "print")
         {
@@ -2449,7 +2451,7 @@ Value LLVMBackend::emit_module_call(const CallExpr& call) {
     {
         
         const std::string result = next_temp();
-        body_ << "  " << result << " = call i32 @mkdir(i8* " << arg_ir[0] << ")\n";
+        body_ << "  " << result << " = call i32 @fs_mkdir(i8* " << arg_ir[0] << ")\n";
         return {result, false, Type::I32};
     }
 

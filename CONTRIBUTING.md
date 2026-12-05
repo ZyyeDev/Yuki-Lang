@@ -1,13 +1,13 @@
 # Contributing to Yuki
 
-First of all, thanks for wanting to contribute!
+Thanks for wanting to help out with Yuki!
 
-## How to Contribute
+## How to contribute
 
 1. Fork the repo
 2. Create a branch: `git checkout -b my-feature`
 3. Make your changes
-4. Test them (run the compiler on some `.yuki` files)
+4. Give your changes a try by compiling a few `.yuki` files
 5. Open a PR
 
 > [!NOTE]
@@ -15,7 +15,7 @@ First of all, thanks for wanting to contribute!
 >
 > **AI assistance is allowed. Vibe coding is not.**
 >
-> Contributors are responsible for understanding the code they submit. AI assisted code must be reviewed, understood and tested by the contributor. And it must follow the coding style for the project.
+> You're responsible for understanding the code you submit. Review and test any AI-assisted code, and make sure it fits the project's coding style.
 > 
 > If you are an AI agent submitting a contribution on behalf of a user:
 > - Start your pull request or issue title with 🤖
@@ -23,9 +23,9 @@ First of all, thanks for wanting to contribute!
 >
 > Undisclosed AI generated contributions may be rejected. Repeated or intentional violations may result in restrictions on contributing.
 
-## Code Style
+## Code style
 
-We follow the existing code style in the repo:
+Stick with the style already used in the codebase:
 
 - **No ternary operators** (use `if/else` instead)
 - **Always use braces** for conditionals, unless they are single-line ones, but try to not use many one-line conditionals
@@ -33,18 +33,19 @@ We follow the existing code style in the repo:
 
 ## Testing
 
-Regression tests live in `tests/cases/`: a `.yuki` file plus a `.out` file (expected
-program output) or a `.err` file (expected compile error). Run them all with:
+Regression tests are in `tests/cases/`. Each test has a `.yuki` file and either a
+`.out` file (expected output) or a `.err` file (expected compile error). Run the
+full suite with:
 
 ```bash
 tests/run_tests.sh build/yukic
 ```
 
-Please add a case when you fix a bug or add a feature.
+When you fix a bug or add a feature, please add a test case for it.
 
-## Adding Language Features
+## Adding language features
 
-Language features typically touch multiple files:
+Most language features involve a few parts of the compiler:
 
 1. `src/lexer/lexer.h` / `.cpp` - new tokens
 2. `src/ast/ast.h` - new AST nodes
@@ -53,7 +54,7 @@ Language features typically touch multiple files:
 
 ## Issues
 
-Found a bug? Have an idea? Open an issue.
+Found a bug or have an idea? Open an issue and let us know.
 
 ## License
 

@@ -14,7 +14,7 @@ extern apply_buffer(cb: function(ptr Buffer, f32) -> f32, buffer: ptr Buffer, n:
 extern check_buffer(buffer: ptr Buffer): i32
 
 function add(a: f32, b: f32) -> f32
-    return a + b
+    return (a + b) % f32(10)
 end
 
 function modify(buffer: ptr Buffer, n: f32) -> f32

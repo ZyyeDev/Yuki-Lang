@@ -47,3 +47,7 @@ nullability and lifetime yourself.
 For a C callback taking a float, use function(f32) -> f32, not
 function(f64) -> f64. Function signatures and pointer types must match.
 Managed f32 arrays are not implemented; use a typed pointer for native buffers.
+
+The Yuki build command and CMake helper link the Unix math library automatically.
+If you link object files from --emit-obj manually on Linux or macOS, include -lm
+for floating-point remainder and math functions.

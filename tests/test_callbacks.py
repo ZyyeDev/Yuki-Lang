@@ -21,7 +21,8 @@ with tempfile.TemporaryDirectory() as tmp:
         sys.exit(f"unexpected C/Yuki roundtrip: {got}")
 
     subprocess.run([compiler, "--emit-obj", fixture / "float32.yuki", "-o", obj], check=True)
-    subprocess.run(["clang", obj, fixture / "float32.c", "-o", exe], check=True)
+    math_lib = [] if os.name == "nt" else ["-lm"]
+    subprocess.run(["clang", obj, fixture / "float32.c", "-o", exe, *math_lib], check=True)
     got = subprocess.check_output([exe], text=True, timeout=10).splitlines()
     if got != ["3.750000", "3.500000", "3.500000", "1.250000", "3.250000", "1", "1"]:
         sys.exit(f"unexpected f32 C/Yuki roundtrip: {got}")

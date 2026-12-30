@@ -217,6 +217,8 @@ void build_executable(const std::string& input, const std::string& output) {
 
 #ifdef _WIN32
     link_cmd += " -luser32 -lkernel32 -lws2_32";
+#else
+    link_cmd += " -lm";
 #endif
 
     if (run_shell(link_cmd) != 0)
@@ -448,6 +450,8 @@ void build_shared(const std::string& input, const std::string& output) {
 
 #ifdef _WIN32
     link_cmd += " -luser32 -lkernel32 -lws2_32";
+#else
+    link_cmd += " -lm";
 #endif
 
     if (run_shell(link_cmd) != 0)

@@ -41,6 +41,8 @@ endif()
 
 if(WIN32)
     target_link_libraries(yuki_runtime PUBLIC ws2_32)
+elseif(UNIX)
+    target_link_libraries(yuki_runtime PUBLIC m)
 endif()
 
 include(cmake/Yuki.cmake)

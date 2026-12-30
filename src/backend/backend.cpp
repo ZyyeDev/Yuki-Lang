@@ -152,18 +152,42 @@ static TypeSpec value_type(const Value& v) {
     return {v.type, v.pointee, v.struct_name, v.callback};
 }
 
+static bool accepts(const TypeSpec& type, const Value& value) {
+    return same_type(type, value_type(value)) ||
+           (type.type == Type::Ptr && value.type == Type::Ptr && value.ir == "null");
+}
+
+void LLVMBackend::validate_type(const TypeSpec& type, int line, int column) {
+    if ((type.type == Type::Struct ||
+         ((type.type == Type::Ptr || type.type == Type::Array) && type.pointee == Type::Struct)) &&
+        !find_struct(program_, type.struct_name))
+        throw CompileError("unknown struct '" + type.struct_name + "'", line, column);
+    if (type.callback) {
+        for (const auto& param : type.callback->params)
+            validate_type(param, line, column);
+        validate_type(type.callback->result, line, column);
+    }
+}
+
 LLVMBackend::LLVMBackend(const Program& program) : program_(program) {
     auto add = [&](const std::string& name, const std::vector<Function::Parameter>& params,
                    TypeSpec result, int line) {
         if (name == "print" || name == "printf" || name == "input")
             throw CompileError("'" + name + "' is a reserved name", line, 1);
         auto sig = std::make_shared<Signature>();
-        for (const auto& p : params)
-            sig->params.push_back({p.type, p.pointee, p.struct_name, p.callback});
+        for (const auto& p : params) {
+            TypeSpec type{p.type, p.pointee, p.struct_name, p.callback};
+            validate_type(type, line, 1);
+            sig->params.push_back(std::move(type));
+        }
+        validate_type(result, line, 1);
         sig->result = std::move(result);
         if (!functions_.emplace(name, std::move(sig)).second)
             throw CompileError("duplicate function '" + name + "'", line, 1);
     };
+    for (const auto& def : program_.structs)
+        for (const auto& field : def.fields)
+            validate_type({field.type, field.pointee, field.struct_name}, 1, 1);
     for (const auto& f : program_.functions)
         add(f.name, f.parameters, {f.return_type, f.return_pointee, f.return_struct_name, f.return_callback}, f.line);
     for (const auto& f : program_.externs)
@@ -353,7 +377,7 @@ void LLVMBackend::emit_struct_types(std::ostringstream& out) {
                 out << ", ";
             }
             const auto& field = def.fields[i];
-            out << llvm_type_name(field.type, Type::I32, field.struct_name);
+            out << llvm_type_name(field.type, field.pointee, field.struct_name);
         }
         out << " }\n";
     }
@@ -382,7 +406,10 @@ std::string LLVMBackend::as_bool(const Value& value) {
         return value.ir;
     }
     const std::string result = next_temp();
-    body_ << "  " << result << " = icmp ne i32 " << value.ir << ", 0\n";
+    if (value.type == Type::Ptr)
+        body_ << "  " << result << " = icmp ne ptr " << value.ir << ", null\n";
+    else
+        body_ << "  " << result << " = icmp ne i32 " << value.ir << ", 0\n";
     return result;
 }
 
@@ -625,6 +652,12 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
                 !same_type(value_type(value), {ret_type, current_function_->return_pointee,
                                               current_function_->return_struct_name, current_function_->return_callback}))
                 throw CompileError("callback return type mismatch", ret->line, ret->column);
+            if ((ret_type == Type::Ptr || value.type == Type::Ptr) &&
+                !accepts({ret_type, current_function_->return_pointee, current_function_->return_struct_name}, value))
+                throw CompileError("pointer return type mismatch", ret->line, ret->column);
+            if ((ret_type == Type::Struct || value.type == Type::Struct) &&
+                !same_type({ret_type, Type::I32, current_function_->return_struct_name}, value_type(value)))
+                throw CompileError("struct return type mismatch", ret->line, ret->column);
             std::string ret_ir = value.ir;
             if (ret_type == Type::I64 && value.type == Type::I32)
             {
@@ -667,11 +700,26 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
         if (callback_vars_.count(decl->name))
             throw CompileError("duplicate local '" + decl->name + "'", decl->line, decl->column);
         // A callback or a forward call has its real result type here, not in the parser.
-        bool infer_result = !decl->has_type && (dynamic_cast<const CallExpr*>(decl->value.get()) ||
-                                                dynamic_cast<const NameExpr*>(decl->value.get()));
+        bool infer_result = !decl->has_type && (value.type == Type::Ptr ||
+                                                dynamic_cast<const CallExpr*>(decl->value.get()) ||
+                                                dynamic_cast<const NameExpr*>(decl->value.get()) ||
+                                                dynamic_cast<const StructAccessExpr*>(decl->value.get()));
         Type type = infer_result ? value.type : decl->type;
         Type pointee = infer_result ? value.pointee : decl->pointee;
         const auto& struct_name = infer_result ? value.struct_name : decl->struct_name;
+        validate_type({type, pointee, struct_name}, decl->line, decl->column);
+        if (type == Type::Ptr || value.type == Type::Ptr) {
+            if (!accepts({type, pointee, struct_name}, value))
+                throw CompileError("pointer initializer type mismatch", decl->line, decl->column);
+            if (slots_.count(decl->name))
+                throw CompileError("duplicate local '" + decl->name + "'", decl->line, decl->column);
+        }
+        if (type == Type::Struct || value.type == Type::Struct) {
+            if (!same_type({type, pointee, struct_name}, value_type(value)))
+                throw CompileError("struct initializer type mismatch", decl->line, decl->column);
+            if (slots_.count(decl->name))
+                throw CompileError("duplicate local '" + decl->name + "'", decl->line, decl->column);
+        }
         types_[decl->name] = type;
         pointee_types_[decl->name] = pointee;
         struct_names_[decl->name] = struct_name;
@@ -717,12 +765,6 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
             else if (type == Type::I32 && value.type == Type::I64)
             {
                 body_ << "  " << coerced << " = trunc i64 " << value.ir << " to i32\n";
-                store_type = type;
-                coerced_ok = true;
-            }
-            else if (type == Type::Ptr && value.type == Type::Ptr)
-            {
-                body_ << "  " << coerced << " = bitcast i8* " << value.ir << " to " << llvm_type_name(type, pointee, struct_name) << " null\n";
                 store_type = type;
                 coerced_ok = true;
             }
@@ -795,7 +837,19 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
         }
         Type var_type = types_[assign->name];
         Type var_pointee = pointee_types_[assign->name];
+        const auto& var_struct_name = struct_names_[assign->name];
         const std::string slot = slot_for(assign->name, var_type, var_pointee);
+        if (var_type == Type::Ptr || var_type == Type::Struct) {
+            const std::string kind = var_type == Type::Ptr ? "pointer" : "struct";
+            if (assign->op != AssignOp::Assign)
+                throw CompileError(kind + " cannot be used with compound assignment", assign->line, assign->column);
+            Value value = emit_expr(*assign->value);
+            if (!accepts({var_type, var_pointee, var_struct_name}, value))
+                throw CompileError(kind + " assignment type mismatch", assign->line, assign->column);
+            body_ << "  store " << llvm_type_name(var_type, var_pointee, var_struct_name) << " " << value.ir
+                  << ", " << llvm_ptr_type(var_type, var_pointee, var_struct_name) << " " << slot << "\n";
+            return false;
+        }
 
         const std::string load_val = next_temp();
         body_ << "  " << load_val << " = load " << llvm_type_name(var_type, var_pointee)
@@ -848,6 +902,9 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
             Value value = emit_expr(*assign->value);
             if (value.type == Type::Callback)
                 throw CompileError("declare a callback with var or const first", assign->line, assign->column);
+            if (value.type == Type::Ptr || value.type == Type::Struct)
+                throw CompileError(value.type == Type::Ptr ? "pointer assignment type mismatch" : "struct assignment type mismatch",
+                                   assign->line, assign->column);
             result_ir = value.ir;
             result_type = value.type;
         }
@@ -921,65 +978,12 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
     if (const auto* deref_assign = dynamic_cast<const DerefAssignStmt*>(&statement))
     {
         Value value = emit_expr(*deref_assign->value);
-        if (const auto* name = dynamic_cast<const NameExpr*>(deref_assign->pointer.get()))
-        {
-            auto slot_it = slots_.find(name->name);
-            if (slot_it != slots_.end() && types_[name->name] == Type::Struct)
-            {
-                const StructDef* def = find_struct(program_, struct_names_[name->name]);
-                if (!def)
-                {
-                    throw CompileError("unknown struct '" + struct_names_[name->name] + "'",
-                                       deref_assign->line, deref_assign->column);
-                }
-                std::size_t field_index = 0;
-                bool found = false;
-                for (std::size_t i = 0; i < def->fields.size(); ++i)
-                {
-                    if (def->fields[i].name == deref_assign->member)
-                    {
-                        field_index = i;
-                        found = true;
-                        break;
-                    }
-                }
-                if (!found)
-                {
-                    throw CompileError("unknown field '" + deref_assign->member + "' in struct '" + struct_names_[name->name] + "'",
-                                       deref_assign->line, deref_assign->column);
-                }
-                const std::string field_ptr = next_temp();
-                const auto& field = def->fields[field_index];
-                body_ << "  " << field_ptr << " = getelementptr %" << struct_names_[name->name] << ", %" << struct_names_[name->name] << "* " << slot_it->second << ", i32 0, i32 " << field_index << "\n";
-                
-                // coerce value to field type if needed
-                std::string store_val = value.ir;
-                Type field_type = field.type;
-                if (value.type == Type::I64 && field_type == Type::I32)
-                {
-                    const std::string coerced = next_temp();
-                    body_ << "  " << coerced << " = trunc i64 " << value.ir << " to i32\n";
-                    store_val = coerced;
-                }
-                else if (value.type == Type::I32 && field_type == Type::I64)
-                {
-                    const std::string coerced = next_temp();
-                    body_ << "  " << coerced << " = sext i32 " << value.ir << " to i64\n";
-                    store_val = coerced;
-                }
-                
-                body_ << "  store " << llvm_type_name(field.type, Type::I32, field.struct_name) << " " << store_val << ", " << llvm_ptr_type(field.type, Type::I32, field.struct_name) << " " << field_ptr << "\n";
-                return false;
-            }
-        }
-        Value ptr_value = emit_expr(*deref_assign->pointer);
-        if (ptr_value.type != Type::Ptr)
-        {
-            throw CompileError("cannot assign through non-pointer", deref_assign->line, deref_assign->column);
-        }
-        Type pointee = ptr_value.pointee;
-        body_ << "  store " << llvm_type_name(pointee, pointee) << " " << value.ir
-              << ", " << llvm_ptr_type(pointee, pointee) << " " << ptr_value.ir << "\n";
+        Value field = member_address(*deref_assign->pointer, deref_assign->member,
+                                     deref_assign->line, deref_assign->column, true);
+        const auto store_val = coerce_field(value, value_type(field), deref_assign->line, deref_assign->column);
+        body_ << "  store " << llvm_type_name(field.type, field.pointee, field.struct_name)
+              << " " << store_val << ", " << llvm_ptr_type(field.type, field.pointee, field.struct_name)
+              << " " << field.ir << "\n";
         return false;
     }
 
@@ -1433,6 +1437,98 @@ Value LLVMBackend::emit_expr(const Expr& expr, bool allow_callback) {
     return v;
 }
 
+Value LLVMBackend::load_member(const Value& address) {
+    const auto result = next_temp();
+    body_ << "  " << result << " = load " << llvm_type_name(address.type, address.pointee, address.struct_name)
+          << ", " << llvm_ptr_type(address.type, address.pointee, address.struct_name) << " " << address.ir << "\n";
+    return {result, address.type == Type::Bool, address.type, address.pointee, address.struct_name};
+}
+
+Value LLVMBackend::member_address(const Expr& object, const std::string& member, int line, int column, bool write) {
+    Value base;
+    bool location = false;
+    if (const auto* name = dynamic_cast<const NameExpr*>(&object))
+    {
+        auto slot = slots_.find(name->name);
+        if (slot != slots_.end() && types_[name->name] == Type::Struct)
+        {
+            if (write && consts_.count(name->name))
+                throw CompileError("cannot assign to const variable '" + name->name + "'", line, column);
+            base = {slot->second, false, Type::Struct, Type::I32, struct_names_[name->name]};
+            location = true;
+        }
+    }
+    else if (const auto* field = dynamic_cast<const StructAccessExpr*>(&object))
+    {
+        base = member_address(*field->object, field->field, line, column, write);
+        if (base.type == Type::Struct)
+            location = true;
+        else
+            base = load_member(base);
+        if (!location && base.type != Type::Ptr)
+            throw CompileError("cannot access field of non-struct", line, column);
+    }
+
+    if (!location)
+    {
+        if (!dynamic_cast<const StructAccessExpr*>(&object))
+            base = emit_expr(object);
+        if (base.type == Type::Ptr)
+        {
+            if (base.pointee != Type::Struct)
+            {
+                if (member != "value")
+                    throw CompileError("scalar pointer can only access 'value'", line, column);
+                return {base.ir, false, base.pointee};
+            }
+        }
+        else if (base.type == Type::Struct)
+        {
+            if (write)
+                throw CompileError("cannot assign to a temporary struct", line, column);
+            const auto slot = next_temp();
+            const auto type = llvm_type_name(base.type, base.pointee, base.struct_name);
+            body_ << "  " << slot << " = alloca " << type << "\n"
+                  << "  store " << type << " " << base.ir << ", ptr " << slot << "\n";
+            base.ir = slot;
+        }
+        else
+            throw CompileError("cannot access field of non-struct", line, column);
+    }
+
+    const StructDef* def = find_struct(program_, base.struct_name);
+    if (!def)
+        throw CompileError("unknown struct '" + base.struct_name + "'", line, column);
+    for (std::size_t i = 0; i < def->fields.size(); ++i)
+    {
+        const auto& field = def->fields[i];
+        if (field.name != member)
+            continue;
+        const auto ptr = next_temp();
+        body_ << "  " << ptr << " = getelementptr %" << def->name << ", ptr " << base.ir
+              << ", i32 0, i32 " << i << "\n";
+        return {ptr, false, field.type, field.pointee, field.struct_name};
+    }
+    throw CompileError("unknown field '" + member + "' in struct '" + def->name + "'", line, column);
+}
+
+std::string LLVMBackend::coerce_field(Value value, const TypeSpec& type, int line, int column) {
+    if (accepts(type, value))
+        return value.ir;
+
+    const auto result = next_temp();
+    if (type.type == Type::I32 && value.type == Type::I64)
+        body_ << "  " << result << " = trunc i64 " << value.ir << " to i32\n";
+    else if (type.type == Type::I64 && value.type == Type::I32)
+        body_ << "  " << result << " = sext i32 " << value.ir << " to i64\n";
+    else if (type.type == Type::F64 && (value.type == Type::I32 || value.type == Type::I64))
+        body_ << "  " << result << " = sitofp " << llvm_type_name(value.type, value.pointee)
+              << " " << value.ir << " to double\n";
+    else
+        throw CompileError("field type mismatch", line, column);
+    return result;
+}
+
 Value LLVMBackend::emit_value(const Expr& expr) {
     if (const auto* integer = dynamic_cast<const IntExpr*>(&expr))
     {
@@ -1458,11 +1554,9 @@ Value LLVMBackend::emit_value(const Expr& expr) {
         return {bool_str, true, Type::Bool};
     }
 
-    if (const auto* null = dynamic_cast<const NullExpr*>(&expr))
+    if (dynamic_cast<const NullExpr*>(&expr))
     {
-        const std::string result = next_temp();
-        body_ << "  " << result << " = bitcast i8* null to i32*\n";
-        return {result, false, Type::Ptr, Type::I32};
+        return {"null", false, Type::Ptr};
     }
 
     if (const auto* enum_variant = dynamic_cast<const EnumVariantExpr*>(&expr))
@@ -1559,52 +1653,25 @@ if (global_name.empty())
             const std::string field_ptr = next_temp();
             body_ << "  " << field_ptr << " = getelementptr " << struct_type_str << ", " << struct_type_str << "* " << result << ", i32 0, i32 " << index << "\n";
             
-            bool has_value = i < struct_lit->fields.size();
-            if (!has_value && def->fields[i].has_default)
-            {
-                if (def->fields[i].type == Type::Struct)
-                {
-                    // just zero init it
-                    body_ << "  store %" << def->fields[i].struct_name << " zeroinitializer, %" << def->fields[i].struct_name << "* " << field_ptr << "\n";
-                }
-                else if (def->fields[i].type == Type::Str || def->fields[i].type == Type::Ptr)
-                {
-                    body_ << "  store " << llvm_type_name(def->fields[i].type, Type::I32, def->fields[i].struct_name) << " null, " << llvm_ptr_type(def->fields[i].type, Type::I32, def->fields[i].struct_name) << " " << field_ptr << "\n";
-                }
-                else
-                {
-                    const std::string default_ir = std::to_string(def->fields[i].default_value);
-                    body_ << "  store " << llvm_type_name(def->fields[i].type, Type::I32, def->fields[i].struct_name) << " " << default_ir << ", " << llvm_ptr_type(def->fields[i].type, Type::I32, def->fields[i].struct_name) << " " << field_ptr << "\n";
-                }
-            }
-            else if (has_value)
-            {
-                if (def->fields[i].type == Type::Array)
-                {
-                    body_ << "  store i8* null, i8** " << field_ptr << "\n";
-                }
-                else
-                {
-                    const std::string value = emit_expr(*struct_lit->fields[i]).ir;
-                    body_ << "  store " << llvm_type_name(def->fields[i].type, Type::I32, def->fields[i].struct_name) << " " << value << ", " << llvm_ptr_type(def->fields[i].type, Type::I32, def->fields[i].struct_name) << " " << field_ptr << "\n";
-                }
-            }
+            const auto& field = def->fields[i];
+            std::string value;
+            if (field.type == Type::Array)
+                value = "null";
+            else if (i < struct_lit->fields.size())
+                value = coerce_field(emit_expr(*struct_lit->fields[i]),
+                                     {field.type, field.pointee, field.struct_name},
+                                     struct_lit->line, struct_lit->column);
+            else if (field.type == Type::Struct)
+                value = "zeroinitializer";
+            else if (field.type == Type::Str || field.type == Type::Ptr)
+                value = "null";
+            else if (field.type == Type::F64)
+                value = std::to_string(static_cast<double>(field.default_value));
             else
-            {
-                if (def->fields[i].type == Type::Struct)
-                {
-                    body_ << "  store %" << def->fields[i].struct_name << " zeroinitializer, %" << def->fields[i].struct_name << "* " << field_ptr << "\n";
-                }
-                else if (def->fields[i].type == Type::Str || def->fields[i].type == Type::Ptr)
-                {
-                    body_ << "  store " << llvm_type_name(def->fields[i].type, Type::I32, def->fields[i].struct_name) << " null, " << llvm_ptr_type(def->fields[i].type, Type::I32, def->fields[i].struct_name) << " " << field_ptr << "\n";
-                }
-                else
-                {
-                    const std::string default_ir = std::to_string(def->fields[i].default_value);
-                    body_ << "  store " << llvm_type_name(def->fields[i].type, Type::I32, def->fields[i].struct_name) << " " << default_ir << ", " << llvm_ptr_type(def->fields[i].type, Type::I32, def->fields[i].struct_name) << " " << field_ptr << "\n";
-                }
-            }
+                value = std::to_string(field.default_value);
+            body_ << "  store " << llvm_type_name(field.type, field.pointee, field.struct_name)
+                  << " " << value << ", " << llvm_ptr_type(field.type, field.pointee, field.struct_name)
+                  << " " << field_ptr << "\n";
         }
         const std::string loaded = next_temp();
         body_ << "  " << loaded << " = load " << struct_type_str << ", " << struct_type_str << "* " << result << "\n";
@@ -1613,70 +1680,8 @@ if (global_name.empty())
 
     if (const auto* struct_access = dynamic_cast<const StructAccessExpr*>(&expr))
     {
-        std::string obj_ptr_ir;
-        std::string obj_struct_name;
-        if (const auto* obj_name = dynamic_cast<const NameExpr*>(struct_access->object.get()))
-        {
-            auto slot_it = slots_.find(obj_name->name);
-            if (slot_it == slots_.end())
-            {
-                throw CompileError("unknown variable '" + obj_name->name + "'",
-                                   struct_access->line, struct_access->column);
-            }
-            if (types_[obj_name->name] != Type::Struct)
-            {
-                throw CompileError("cannot access field of non-struct", struct_access->line, struct_access->column);
-            }
-            obj_ptr_ir = slot_it->second;
-            obj_struct_name = struct_names_[obj_name->name];
-        }
-        else
-        {
-            Value obj_value = emit_expr(*struct_access->object);
-            if (obj_value.type != Type::Struct)
-            {
-                throw CompileError("cannot access field of non-struct", struct_access->line, struct_access->column);
-            }
-            obj_ptr_ir = next_temp();
-            body_ << "  " << obj_ptr_ir << " = alloca " << llvm_type_name(obj_value.type, obj_value.pointee, obj_value.struct_name) << "\n";
-            body_ << "  store " << llvm_type_name(obj_value.type, obj_value.pointee, obj_value.struct_name) << " " << obj_value.ir << ", " << llvm_ptr_type(obj_value.type, obj_value.pointee, obj_value.struct_name) << " " << obj_ptr_ir << "\n";
-            obj_struct_name = obj_value.struct_name;
-        }
-
-        const StructDef* def = find_struct(program_, obj_struct_name);
-        if (!def)
-        {
-            throw CompileError("unknown struct '" + obj_struct_name + "'",
-                               struct_access->line, struct_access->column);
-        }
-        std::size_t field_index = 0;
-        bool found = false;
-        for (std::size_t i = 0; i < def->fields.size(); ++i)
-        {
-            if (def->fields[i].name == struct_access->field)
-            {
-                field_index = i;
-                found = true;
-                break;
-            }
-        }
-        if (!found)
-        {
-            throw CompileError("unknown field '" + struct_access->field + "' in struct '" + obj_struct_name + "'",
-                               struct_access->line, struct_access->column);
-        }
-        const std::string field_ptr = next_temp();
-        const auto& field = def->fields[field_index];
-        body_ << "  " << field_ptr << " = getelementptr %" << obj_struct_name << ", %" << obj_struct_name << "* " << obj_ptr_ir << ", i32 0, i32 " << field_index << "\n";
-        if (field.type == Type::Array)
-        {
-            const std::string result = next_temp();
-            body_ << "  " << result << " = load i8*, i8** " << field_ptr << "\n";
-            return {result, false, Type::Array, Type::I32, field.struct_name};
-        }
-        const std::string result = next_temp();
-        body_ << "  " << result << " = load " << llvm_type_name(field.type, Type::I32, field.struct_name) << ", " << llvm_ptr_type(field.type, Type::I32, field.struct_name) << " " << field_ptr << "\n";
-        return {result, false, field.type, Type::I32, field.struct_name};
+        return load_member(member_address(*struct_access->object, struct_access->field,
+                                         struct_access->line, struct_access->column, false));
     }
 
     if (const auto* incdec = dynamic_cast<const IncDecExpr*>(&expr))
@@ -1779,16 +1784,7 @@ if (const auto* array_access = dynamic_cast<const ArrayAccessExpr*>(&expr))
 
     if (const auto* deref = dynamic_cast<const DerefExpr*>(&expr))
     {
-        Value ptr_value = emit_expr(*deref->pointer);
-        if (ptr_value.type != Type::Ptr)
-        {
-            throw CompileError("cannot dereference non-pointer", deref->line, deref->column);
-        }
-        Type pointee = ptr_value.pointee;
-        const std::string result = next_temp();
-        body_ << "  " << result << " = load " << llvm_type_name(pointee, pointee)
-              << ", " << llvm_ptr_type(pointee, pointee) << " " << ptr_value.ir << "\n";
-        return {result, false, pointee};
+        return load_member(member_address(*deref->pointer, deref->member, deref->line, deref->column, false));
     }
 
     if (const auto* addr = dynamic_cast<const AddressOfExpr*>(&expr))
@@ -1804,9 +1800,18 @@ if (const auto* array_access = dynamic_cast<const ArrayAccessExpr*>(&expr))
             Type var_type = types_[name->name];
             if (var_type == Type::Callback)
                 throw CompileError("pass the callback itself, not its address", addr->line, addr->column);
+            if (var_type == Type::Ptr)
+                throw CompileError("pointer to pointer types are not supported", addr->line, addr->column);
             return {it->second, false, Type::Ptr, var_type, struct_names_[name->name]};
         }
-        throw CompileError("address-of requires a variable", addr->line, addr->column);
+        if (const auto* field = dynamic_cast<const StructAccessExpr*>(addr->operand.get()))
+        {
+            Value location = member_address(*field->object, field->field, addr->line, addr->column, true);
+            if (location.type == Type::Ptr)
+                throw CompileError("pointer to pointer types are not supported", addr->line, addr->column);
+            return {location.ir, false, Type::Ptr, location.type, location.struct_name};
+        }
+        throw CompileError("address-of requires a variable or field", addr->line, addr->column);
     }
 
     if (const auto* unary = dynamic_cast<const UnaryExpr*>(&expr))
@@ -1873,6 +1878,18 @@ if (binary->op == BinOp::Concat)
         Value left_val = emit_expr(*binary->left);
         Value right_val = emit_expr(*binary->right);
 
+        if (left_val.type == Type::Ptr || right_val.type == Type::Ptr)
+        {
+            if (left_val.type != Type::Ptr || right_val.type != Type::Ptr ||
+                (binary->op != BinOp::Eq && binary->op != BinOp::Ne) ||
+                (!accepts(value_type(left_val), right_val) && !accepts(value_type(right_val), left_val)))
+                throw CompileError("invalid pointer comparison", binary->line, binary->column);
+            const auto result = next_temp();
+            body_ << "  " << result << " = icmp " << (binary->op == BinOp::Eq ? "eq" : "ne")
+                  << " ptr " << left_val.ir << ", " << right_val.ir << "\n";
+            return {result, true, Type::Bool};
+        }
+
         Type left_orig = left_val.type;
         Type right_orig = right_val.type;
 
@@ -1938,33 +1955,9 @@ if (binary->op == BinOp::Concat)
             llvm_type = "i32";
         }
 
-        std::string cmp_type;
-        if (left_orig == Type::Ptr || right_orig == Type::Ptr)
-        {
-            cmp_type = "i8*";
-        }
-        else
-        {
-            cmp_type = llvm_type;
-        }
-
-        std::string left_cmp = left;
-        std::string right_cmp = right;
-        if (cmp_type == "i8*")
-        {
-            if (left_orig == Type::Ptr)
-            {
-                const std::string left_cast = next_temp();
-                body_ << "  " << left_cast << " = bitcast " << llvm_type_name(left_orig, left_val.pointee, left_val.struct_name) << " " << left << " to i8*\n";
-                left_cmp = left_cast;
-            }
-            if (right_orig == Type::Ptr)
-            {
-                const std::string right_cast = next_temp();
-                body_ << "  " << right_cast << " = bitcast " << llvm_type_name(right_orig, right_val.pointee, right_val.struct_name) << " " << right << " to i8*\n";
-                right_cmp = right_cast;
-            }
-        }
+        const std::string cmp_type = llvm_type;
+        const std::string left_cmp = left;
+        const std::string right_cmp = right;
 
         std::string instruction;
         bool is_comparison = false;

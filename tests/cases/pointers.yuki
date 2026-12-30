@@ -1,5 +1,5 @@
 function main() -> i32
-    var x = 100
+    var x: i32 = 100
     var p: ptr i32 = address x
     p.value = 50
     print(x)

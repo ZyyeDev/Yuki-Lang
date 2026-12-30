@@ -1,0 +1,48 @@
+struct Pair
+    count: i32
+    factor: f64
+end
+
+struct State
+    pair: Pair
+    total: i64
+    next: ptr State
+end
+
+function update(state: ptr State) -> ptr State
+    state.pair.count = state.pair.count + 1
+    state.pair.factor = state.pair.factor + 0.5
+    state.total = state.total + 4
+    return state
+end
+
+function main() -> i32
+    var state = State{Pair{3, 1.5}, 20, null}
+    var p = address state
+    const f: function(ptr State) -> ptr State = update
+    var result = f(p)
+    print(result.pair.count)
+    print(state.pair.factor)
+    print(result.total)
+
+    var next = State{Pair{8, 2.5}, 30}
+    result.next = address next
+    result.next.pair.count = 9
+    var other = result.next
+    print(other.pair.count)
+    var factor = address result.pair.factor
+    factor.value = 3.25
+    print(state.pair.factor)
+    print(factor.value)
+
+    print(f(p).pair.count)
+    var nullable: ptr struct State = null
+    if nullable == null
+        print(1)
+    end
+    nullable = result
+    if nullable != null && nullable == p
+        print(nullable.pair.count)
+    end
+    return 0
+end

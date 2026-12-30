@@ -248,10 +248,6 @@ Function Parser::parse_function() {
         function.return_type = parse_type(return_pointee, return_struct_name, &function.return_callback);
         function.return_pointee = return_pointee;
         function.return_struct_name = return_struct_name;
-        if (function.return_type == Type::Ptr)
-        {
-            fail(peek(), "pointer return types are not supported yet");
-        }
     }
 
     statement_end();
@@ -379,10 +375,15 @@ StmtPtr Parser::parse_statement() {
     if (check(TokenKind::Identifier) &&
         current_ + 1 < tokens_.size()){
         std::string name = tokens_[current_].text;
-        if (current_ + 3 < tokens_.size() &&
-            tokens_[current_ + 1].kind == TokenKind::Dot &&
-            tokens_[current_ + 2].kind == TokenKind::Identifier &&
-            tokens_[current_ + 3].kind == TokenKind::Equal)
+        std::size_t member_end = current_ + 1;
+        while (member_end + 1 < tokens_.size() &&
+               tokens_[member_end].kind == TokenKind::Dot &&
+               tokens_[member_end + 1].kind == TokenKind::Identifier)
+        {
+            member_end += 2;
+        }
+        if (member_end > current_ + 1 && member_end < tokens_.size() &&
+            tokens_[member_end].kind == TokenKind::Equal)
         {
             return parse_deref_assign();
         }
@@ -1198,7 +1199,13 @@ ExprPtr Parser::parse_primary() {
                 break;
             }
         }
-        return at(std::move(call), token);
+        ExprPtr result = at(std::move(call), token);
+        while (match(TokenKind::Dot))
+        {
+            std::string field = consume(TokenKind::Identifier, "expected member name after '.'").text;
+            result = at(std::make_unique<StructAccessExpr>(std::move(result), std::move(field)), token);
+        }
+        return result;
     }
 
     fail(peek(), "expected an expression");
@@ -1253,7 +1260,7 @@ Type Parser::parse_type(Type& out_pointee, std::string& out_struct_name, Callbac
         else if (match(TokenKind::F64)) out_pointee = Type::F64;
         else if (match(TokenKind::Bool)) out_pointee = Type::Bool;
         else if (match(TokenKind::String)) out_pointee = Type::Str;
-        else if (match(TokenKind::Struct))
+        else if (match(TokenKind::Struct) || check(TokenKind::Identifier))
         {
             out_pointee = Type::Struct;
             out_struct_name = consume(TokenKind::Identifier, "expected struct name").text;
@@ -1321,12 +1328,18 @@ ExprPtr Parser::parse_deref(ExprPtr base) {
 StmtPtr Parser::parse_deref_assign() {
     const Token& first = peek();
     std::string name = consume(TokenKind::Identifier, "expected pointer name").text;
+    ExprPtr object = at(std::make_unique<NameExpr>(name), first);
     consume(TokenKind::Dot, "expected '.'");
     std::string member = consume(TokenKind::Identifier, "expected member name after '.'").text;
-    consume(TokenKind::Equal, "expected '=' after pointer dereference");
+    while (match(TokenKind::Dot))
+    {
+        object = at(std::make_unique<StructAccessExpr>(std::move(object), member), first);
+        member = consume(TokenKind::Identifier, "expected member name after '.'").text;
+    }
+    consume(TokenKind::Equal, "expected '=' after member");
     ExprPtr value = parse_expression();
     return at(std::make_unique<DerefAssignStmt>(
-        std::make_unique<NameExpr>(name), member, std::move(value)), first);
+        std::move(object), member, std::move(value)), first);
 }
 
 StructDef Parser::parse_struct_def() {
@@ -1354,7 +1367,8 @@ StructDef Parser::parse_struct_def() {
             std::int32_t default_value = 0;
             if (match(TokenKind::Equal))
             {
-                auto* int_expr = dynamic_cast<const IntExpr*>(parse_expression().get());
+                auto expr = parse_expression();
+                auto* int_expr = dynamic_cast<const IntExpr*>(expr.get());
                 if (!int_expr)
                 {
                     fail(peek(), "default value must be an integer literal");
@@ -1362,7 +1376,7 @@ StructDef Parser::parse_struct_def() {
                 has_default = true;
                 default_value = int_expr->value;
             }
-            def.fields.push_back(StructField{field_name, field_type, field_struct_name, has_default, default_value});
+            def.fields.push_back(StructField{field_name, field_type, field_struct_name, has_default, default_value, field_pointee});
             statement_end();
         }
         consume(TokenKind::RightBrace, "expected '}' to close struct");
@@ -1386,7 +1400,8 @@ StructDef Parser::parse_struct_def() {
             std::int32_t default_value = 0;
             if (match(TokenKind::Equal))
             {
-                auto* int_expr = dynamic_cast<const IntExpr*>(parse_expression().get());
+                auto expr = parse_expression();
+                auto* int_expr = dynamic_cast<const IntExpr*>(expr.get());
                 if (!int_expr)
                 {
                     fail(peek(), "default value must be an integer literal");
@@ -1394,7 +1409,7 @@ StructDef Parser::parse_struct_def() {
                 has_default = true;
                 default_value = int_expr->value;
             }
-            def.fields.push_back(StructField{field_name, field_type, field_struct_name, has_default, default_value});
+            def.fields.push_back(StructField{field_name, field_type, field_struct_name, has_default, default_value, field_pointee});
             statement_end();
         }
         consume(TokenKind::End, "expected 'end' to close struct");

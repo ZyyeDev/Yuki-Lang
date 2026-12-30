@@ -13,6 +13,13 @@ function call_it(cb: function(i32) -> i32, n: i32) -> i32
     return cb(n)
 end
 
+function update_state(ctx: ptr CallbackState, n: i32) -> ptr CallbackState
+    ctx.value = ctx.value + n
+    ctx.weight = ctx.weight + 0.5
+    ctx.total = ctx.total + n
+    return ctx
+end
+
 function main() -> i32
     var value: i32 = 0
     set_tick(handle_tick)
@@ -25,5 +32,21 @@ function main() -> i32
     var scaled = scale(5.5)
     print(scaled)
     notify(report)
+    var local = CallbackState{10, 1.5, 20}
+    var result = apply_state(update_state, address local, 2)
+    if result == address local
+        print(local.value)
+        print(local.weight)
+        print(local.total)
+        print(summarize_state(result))
+    end
+    var remote = get_state()
+    var same = apply_state(update_state, remote, 4)
+    if remote == same
+        print(remote.value)
+        print(remote.weight)
+        print(remote.total)
+        print(summarize_state(remote))
+    end
     return 0
 end

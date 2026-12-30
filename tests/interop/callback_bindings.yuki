@@ -5,3 +5,13 @@ extern native_increment(n: i32): i32
 
 extern native_scale(): function(f64) -> f64
 extern notify(cb: function(i32) -> void): void
+
+struct CallbackState
+    value: i32
+    weight: f64
+    total: i64
+end
+
+extern apply_state(cb: function(ptr CallbackState, i32) -> ptr CallbackState, ctx: ptr CallbackState, n: i32): ptr CallbackState
+extern get_state(): ptr CallbackState
+extern summarize_state(ctx: ptr CallbackState): i32

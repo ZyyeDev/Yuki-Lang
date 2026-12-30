@@ -493,6 +493,7 @@ struct StructField
     std::string struct_name;
     bool has_default = false;
     std::int32_t default_value = 0;
+    Type pointee = Type::I32;
 };
 
 struct StructDef

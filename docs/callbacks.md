@@ -39,3 +39,33 @@ The [interop fixture](../tests/interop/callback.yuki) tests C registration and i
     python tests/test_callbacks.py path/to/yukic
 
 Use non-null function pointers and the default C calling convention. Named functions don't capture locals. If a callback keeps a context pointer, its storage must remain valid while the callback can run. Calling conventions beyond the native C ABI, automatic thread handoff, exception translation across C, capturing closures, and function fields in structs aren't supported by this feature.
+
+## Struct pointers
+
+Use a struct pointer when a function needs to modify several values in place:
+
+    struct Context
+        count: i32
+        factor: f64
+    end
+
+    function bump(ctx: ptr Context) -> ptr Context
+        ctx.count = ctx.count + 1
+        ctx.factor = ctx.factor * 2.0
+        return ctx
+    end
+
+    function main() -> i32
+        var context = Context{0, 1.5}
+        var callback: function(ptr Context) -> ptr Context = bump
+        var result = callback(address context)
+        print(result.count)
+        print(context.factor)
+        return 0
+    end
+
+The long spelling ptr struct Context also works. The compiler checks the named struct type
+at declarations, assignments, calls and returns, and checks field names and types.
+When sharing a struct pointer with C, use the same field types and order on both sides.
+These are raw pointers: null dereferences and using pointers after their storage is gone
+are not checked at runtime.

@@ -1,5 +1,7 @@
 #include "backend.h"
 
+#include <bit>
+#include <iomanip>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -132,6 +134,27 @@ const EnumDef* find_enum(const Program& program, const std::string& name)
     return nullptr;
 }
 
+static bool is_float(Type type) {
+    return type == Type::F32 || type == Type::F64;
+}
+
+static bool is_int(Type type) {
+    return type == Type::I32 || type == Type::I64;
+}
+
+static bool is_numeric(Type type) {
+    return is_int(type) || is_float(type);
+}
+
+static std::string float_literal(double value, Type type = Type::F64) {
+    if (type == Type::F32)
+        value = static_cast<double>(static_cast<float>(value));
+    std::ostringstream out;
+    out << "0x" << std::uppercase << std::hex << std::setw(16) << std::setfill('0')
+        << std::bit_cast<std::uint64_t>(value);
+    return out.str();
+}
+
 static bool same_type(const TypeSpec& a, const TypeSpec& b) {
     if (a.type != b.type) return false;
     if (a.type == Type::Ptr || a.type == Type::Array) {
@@ -261,6 +284,10 @@ std::string LLVMBackend::generate_ir() {
     out << "declare i32 @abs(i32)\n";
     out << "declare double @pow(double, double)\n";
     out << "declare i32 @atoi(i8*)\n";
+    out << "declare i32 @llvm.fptosi.sat.i32.f32(float)\n";
+    out << "declare i32 @llvm.fptosi.sat.i32.f64(double)\n";
+    out << "declare i64 @llvm.fptosi.sat.i64.f32(float)\n";
+    out << "declare i64 @llvm.fptosi.sat.i64.f64(double)\n";
     out << "declare i8* @realloc(i8*, i64)\n";
     out << "declare void @memcpy(i8*, i8*, i64)\n";
     out << "@.yuki_fs_mode_r = private unnamed_addr constant [2 x i8] c\"r\\00\"\n";
@@ -319,7 +346,7 @@ std::string LLVMBackend::slot_for(const std::string& name, Type type, Type point
     }
     else
     {
-        if (type == Type::F64)
+        if (is_float(type))
         {
             allocas_ << "  store " << llvm_type << " 0.0, " << llvm_ptr_type(type, pointee, struct_name) << " " << slot << "\n";
         }
@@ -337,6 +364,7 @@ std::string LLVMBackend::llvm_type_name(Type type, Type pointee, const std::stri
     {
         case Type::I32: return "i32";
         case Type::I64: return "i64";
+        case Type::F32: return "float";
         case Type::F64: return "double";
         case Type::Bool: return "i1";
         case Type::Str: return "i8*";
@@ -354,6 +382,7 @@ std::string LLVMBackend::llvm_ptr_type(Type type, Type pointee, const std::strin
     {
         case Type::I32: return "i32*";
         case Type::I64: return "i64*";
+        case Type::F32: return "float*";
         case Type::F64: return "double*";
         case Type::Bool: return "i1*";
         case Type::Str: return "i8**";
@@ -385,31 +414,23 @@ void LLVMBackend::emit_struct_types(std::ostringstream& out) {
 }
 
 std::string LLVMBackend::as_i32(const Value& value) {
-    if (value.is_bool || value.type == Type::Bool)
-    {
-        const std::string result = next_temp();
-        body_ << "  " << result << " = zext i1 " << value.ir << " to i32\n";
-        return result;
-    }
-    if (value.type == Type::I64)
-    {
-        const std::string result = next_temp();
-        body_ << "  " << result << " = trunc i64 " << value.ir << " to i32\n";
-        return result;
-    }
-    return value.ir;
+    return coerce(value, {Type::I32}, 0, 0, "expected numeric value", true);
 }
 
 std::string LLVMBackend::as_bool(const Value& value) {
-    if (value.is_bool)
-    {
+    if (value.type == Type::Bool)
         return value.ir;
-    }
-    const std::string result = next_temp();
+    const auto result = next_temp();
     if (value.type == Type::Ptr)
         body_ << "  " << result << " = icmp ne ptr " << value.ir << ", null\n";
+    else if (is_float(value.type))
+        body_ << "  " << result << " = fcmp une " << llvm_type_name(value.type, Type::I32)
+              << " " << value.ir << ", 0.0\n";
+    else if (is_int(value.type))
+        body_ << "  " << result << " = icmp ne " << llvm_type_name(value.type, Type::I32)
+              << " " << value.ir << ", 0\n";
     else
-        body_ << "  " << result << " = icmp ne i32 " << value.ir << ", 0\n";
+        throw CompileError("expected bool or numeric condition", 0, 0);
     return result;
 }
 
@@ -510,6 +531,10 @@ void LLVMBackend::collect_strings_from_expr(const Expr& expr) {
     {
         const std::string global_name = "@.str" + std::to_string(string_temp_++);
         strings_[global_name] = str->value;
+    }
+    else if (const auto* cast = dynamic_cast<const CastExpr*>(&expr))
+    {
+        collect_strings_from_expr(*cast->operand);
     }
     else if (const auto* binary = dynamic_cast<const BinaryExpr*>(&expr))
     {
@@ -658,25 +683,9 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
             if ((ret_type == Type::Struct || value.type == Type::Struct) &&
                 !same_type({ret_type, Type::I32, current_function_->return_struct_name}, value_type(value)))
                 throw CompileError("struct return type mismatch", ret->line, ret->column);
-            std::string ret_ir = value.ir;
-            if (ret_type == Type::I64 && value.type == Type::I32)
-            {
-                const std::string coerced = next_temp();
-                body_ << "  " << coerced << " = sext i32 " << value.ir << " to i64\n";
-                ret_ir = coerced;
-            }
-            else if (ret_type == Type::I32 && value.type == Type::I64)
-            {
-                const std::string coerced = next_temp();
-                body_ << "  " << coerced << " = trunc i64 " << value.ir << " to i32\n";
-                ret_ir = coerced;
-            }
-            if (ret_type == Type::I32 && value.type == Type::Bool)
-            {
-                const std::string coerced = next_temp();
-                body_ << "  " << coerced << " = zext i1 " << value.ir << " to i32\n";
-                ret_ir = coerced;
-            }
+            const auto ret_ir = coerce(value, {ret_type, current_function_->return_pointee,
+                                               current_function_->return_struct_name, current_function_->return_callback},
+                                       ret->line, ret->column, "return type mismatch", true);
             body_ << "  ret " << llvm_type_name(ret_type, current_function_->return_pointee, current_function_->return_struct_name) << " " << ret_ir << "\n";
         }
         return true;
@@ -699,14 +708,17 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
         }
         if (callback_vars_.count(decl->name))
             throw CompileError("duplicate local '" + decl->name + "'", decl->line, decl->column);
-        // A callback or a forward call has its real result type here, not in the parser.
-        bool infer_result = !decl->has_type && (value.type == Type::Ptr ||
-                                                dynamic_cast<const CallExpr*>(decl->value.get()) ||
-                                                dynamic_cast<const NameExpr*>(decl->value.get()) ||
-                                                dynamic_cast<const StructAccessExpr*>(decl->value.get()));
-        Type type = infer_result ? value.type : decl->type;
-        Type pointee = infer_result ? value.pointee : decl->pointee;
-        const auto& struct_name = infer_result ? value.struct_name : decl->struct_name;
+        Type type = decl->has_type ? decl->type : value.type;
+        Type pointee = decl->has_type ? decl->pointee : value.pointee;
+        std::string struct_name = decl->has_type ? decl->struct_name : value.struct_name;
+        // Keep the existing default integer width, but use the actual emitted type
+        // for booleans, floating-point expressions and inferred reference values.
+        if (!decl->has_type && value.type == Type::I32 && decl->type == Type::I64 &&
+            !dynamic_cast<const NameExpr*>(decl->value.get()) &&
+            !dynamic_cast<const CallExpr*>(decl->value.get()) &&
+            !dynamic_cast<const StructAccessExpr*>(decl->value.get()) &&
+            !dynamic_cast<const CastExpr*>(decl->value.get()))
+            type = Type::I64;
         validate_type({type, pointee, struct_name}, decl->line, decl->column);
         if (type == Type::Ptr || value.type == Type::Ptr) {
             if (!accepts({type, pointee, struct_name}, value))
@@ -720,68 +732,16 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
             if (slots_.count(decl->name))
                 throw CompileError("duplicate local '" + decl->name + "'", decl->line, decl->column);
         }
+        if (slots_.count(decl->name) && types_[decl->name] != type)
+            throw CompileError("duplicate local '" + decl->name + "'", decl->line, decl->column);
+        const auto store_val = coerce(value, {type, pointee, struct_name},
+                                      decl->line, decl->column, "initializer type mismatch", true);
         types_[decl->name] = type;
         pointee_types_[decl->name] = pointee;
         struct_names_[decl->name] = struct_name;
         const std::string slot = slot_for(decl->name, type, pointee);
-        std::string store_val = value.ir;
-        Type store_type = value.type;
-        if (value.type != type)
-        {
-            std::string coerced = next_temp();
-            bool coerced_ok = false;
-            if (type == Type::I64 && value.type == Type::I32)
-            {
-                body_ << "  " << coerced << " = sext i32 " << value.ir << " to i64\n";
-                store_type = type;
-                coerced_ok = true;
-            }
-            else if (type == Type::I64 && value.type == Type::Bool)
-            {
-                body_ << "  " << coerced << " = zext i1 " << value.ir << " to i64\n";
-                store_type = type;
-                coerced_ok = true;
-            }
-            else if (type == Type::F64 && value.type == Type::I32)
-            {
-                body_ << "  " << coerced << " = sitofp i32 " << value.ir << " to double\n";
-                store_type = type;
-                coerced_ok = true;
-            }
-            else if (type == Type::F64 && value.type == Type::I64)
-            {
-                body_ << "  " << coerced << " = sitofp i64 " << value.ir << " to double\n";
-                store_type = type;
-                coerced_ok = true;
-            }
-            else if (type == Type::F64 && value.type == Type::Bool)
-            {
-                const std::string zext = next_temp();
-                body_ << "  " << zext << " = zext i1 " << value.ir << " to i64\n";
-                body_ << "  " << coerced << " = sitofp i64 " << zext << " to double\n";
-                store_type = type;
-                coerced_ok = true;
-            }
-            else if (type == Type::I32 && value.type == Type::I64)
-            {
-                body_ << "  " << coerced << " = trunc i64 " << value.ir << " to i32\n";
-                store_type = type;
-                coerced_ok = true;
-            }
-            if (coerced_ok)
-            {
-                store_val = coerced;
-            }
-            else
-            {
-                store_type = value.type;
-                types_[decl->name] = value.type;
-                pointee_types_[decl->name] = value.pointee;
-                struct_names_[decl->name] = value.struct_name;
-            }
-        }
-
-        body_ << "  store " << llvm_type_name(store_type, pointee, struct_name) << " " << store_val << ", " << llvm_ptr_type(store_type, pointee, struct_name) << " " << slot << "\n";
+        body_ << "  store " << llvm_type_name(type, pointee, struct_name) << " " << store_val
+              << ", " << llvm_ptr_type(type, pointee, struct_name) << " " << slot << "\n";
         if (decl->is_const)
         {
             consts_.insert(decl->name);
@@ -835,143 +795,65 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
             body_ << "  store ptr " << v.ir << ", ptr " << slots_.at(assign->name) << "\n";
             return false;
         }
+        Value value = emit_expr(*assign->value, true);
+        if (value.type == Type::Callback)
+            throw CompileError("declare a callback with var or const first", assign->line, assign->column);
+        if (!slots_.count(assign->name)) {
+            if (assign->op != AssignOp::Assign)
+                throw CompileError("unknown variable '" + assign->name + "'", assign->line, assign->column);
+            types_[assign->name] = value.type == Type::Bool ? Type::I32 : value.type;
+            pointee_types_[assign->name] = value.pointee;
+            struct_names_[assign->name] = value.struct_name;
+        }
         Type var_type = types_[assign->name];
         Type var_pointee = pointee_types_[assign->name];
         const auto& var_struct_name = struct_names_[assign->name];
-        const std::string slot = slot_for(assign->name, var_type, var_pointee);
-        if (var_type == Type::Ptr || var_type == Type::Struct) {
-            const std::string kind = var_type == Type::Ptr ? "pointer" : "struct";
-            if (assign->op != AssignOp::Assign)
-                throw CompileError(kind + " cannot be used with compound assignment", assign->line, assign->column);
-            Value value = emit_expr(*assign->value);
-            if (!accepts({var_type, var_pointee, var_struct_name}, value))
-                throw CompileError(kind + " assignment type mismatch", assign->line, assign->column);
-            body_ << "  store " << llvm_type_name(var_type, var_pointee, var_struct_name) << " " << value.ir
-                  << ", " << llvm_ptr_type(var_type, var_pointee, var_struct_name) << " " << slot << "\n";
-            return false;
-        }
+        const TypeSpec target{var_type, var_pointee, var_struct_name};
+        const auto slot = slot_for(assign->name, var_type, var_pointee);
+        const auto type_name = llvm_type_name(var_type, var_pointee, var_struct_name);
+        const auto ptr_type = llvm_ptr_type(var_type, var_pointee, var_struct_name);
 
-        const std::string load_val = next_temp();
-        body_ << "  " << load_val << " = load " << llvm_type_name(var_type, var_pointee)
-              << ", " << llvm_ptr_type(var_type, var_pointee) << " " << slot << "\n";
+        std::string diagnostic = "assignment type mismatch";
+        if (var_type == Type::Ptr || value.type == Type::Ptr)
+            diagnostic = "pointer assignment type mismatch";
+        else if (var_type == Type::Struct || value.type == Type::Struct)
+            diagnostic = "struct assignment type mismatch";
 
-        std::string result_ir = load_val;
-        Type result_type = var_type;
+        std::string result = coerce(value, target, assign->line, assign->column, diagnostic, true);
         if (assign->op != AssignOp::Assign)
         {
-            Value value = emit_expr(*assign->value);
-
-            if (assign->op == AssignOp::AddAssign)
+            if (!is_numeric(var_type))
+                throw CompileError("compound assignment requires a numeric variable", assign->line, assign->column);
+            const auto left = next_temp();
+            body_ << "  " << left << " = load " << type_name << ", " << ptr_type << " " << slot << "\n";
+            const bool fp = is_float(var_type);
+            const char* instruction = nullptr;
+            switch (assign->op)
             {
-                const std::string result = next_temp();
-                body_ << "  " << result << " = add " << llvm_type_name(var_type, var_pointee)
-                      << " " << load_val << ", " << value.ir << "\n";
-                result_ir = result;
+                case AssignOp::AddAssign: instruction = fp ? "fadd" : "add"; break;
+                case AssignOp::SubAssign: instruction = fp ? "fsub" : "sub"; break;
+                case AssignOp::MulAssign: instruction = fp ? "fmul" : "mul"; break;
+                case AssignOp::DivAssign: instruction = fp ? "fdiv" : "sdiv"; break;
+                case AssignOp::ModAssign: instruction = fp ? "frem" : "srem"; break;
+                case AssignOp::Assign: break;
             }
-            else if (assign->op == AssignOp::SubAssign)
-            {
-                const std::string result = next_temp();
-                body_ << "  " << result << " = sub " << llvm_type_name(var_type, var_pointee)
-                      << " " << load_val << ", " << value.ir << "\n";
-                result_ir = result;
-            }
-            else if (assign->op == AssignOp::MulAssign)
-            {
-                const std::string result = next_temp();
-                body_ << "  " << result << " = mul " << llvm_type_name(var_type, var_pointee)
-                      << " " << load_val << ", " << value.ir << "\n";
-                result_ir = result;
-            }
-            else if (assign->op == AssignOp::DivAssign)
-            {
-                const std::string result = next_temp();
-                body_ << "  " << result << " = sdiv " << llvm_type_name(var_type, var_pointee)
-                      << " " << load_val << ", " << value.ir << "\n";
-                result_ir = result;
-            }
-            else if (assign->op == AssignOp::ModAssign)
-            {
-                const std::string result = next_temp();
-                body_ << "  " << result << " = srem " << llvm_type_name(var_type, var_pointee)
-                      << " " << load_val << ", " << value.ir << "\n";
-                result_ir = result;
-            }
+            const auto combined = next_temp();
+            body_ << "  " << combined << " = " << instruction << " " << type_name
+                  << " " << left << ", " << result << "\n";
+            result = combined;
         }
-        else
-        {
-            Value value = emit_expr(*assign->value);
-            if (value.type == Type::Callback)
-                throw CompileError("declare a callback with var or const first", assign->line, assign->column);
-            if (value.type == Type::Ptr || value.type == Type::Struct)
-                throw CompileError(value.type == Type::Ptr ? "pointer assignment type mismatch" : "struct assignment type mismatch",
-                                   assign->line, assign->column);
-            result_ir = value.ir;
-            result_type = value.type;
-        }
-
-        std::string store_val = result_ir;
-        if (result_type != var_type)
-        {
-            std::string coerced = next_temp();
-            if (var_type == Type::I64 && result_type == Type::I32)
-            {
-                body_ << "  " << coerced << " = sext i32 " << result_ir << " to i64\n";
-            }
-            else if (var_type == Type::I32 && result_type == Type::I64)
-            {
-                body_ << "  " << coerced << " = trunc i64 " << result_ir << " to i32\n";
-            }
-            else if (var_type == Type::I32 && result_type == Type::Bool)
-            {
-                body_ << "  " << coerced << " = zext i1 " << result_ir << " to i32\n";
-            }
-            else
-            {
-                body_ << "  " << coerced << " = " << result_ir << "\n";
-            }
-            store_val = coerced;
-        }
-        body_ << "  store " << llvm_type_name(var_type, var_pointee) << " " << store_val
-              << ", " << llvm_ptr_type(var_type, var_pointee) << " " << slot << "\n";
+        body_ << "  store " << type_name << " " << result << ", " << ptr_type << " " << slot << "\n";
         return false;
     }
 
     if (const auto* arr_assign = dynamic_cast<const ArrayAssignStmt*>(&statement))
     {
-        if (consts_.count(arr_assign->name))
-        {
-            throw CompileError("cannot assign to const array '" + arr_assign->name + "'",
-                               arr_assign->line, arr_assign->column);
-        }
-        Value index_val = emit_expr(*arr_assign->index);
-        const std::string index_ir = index_val.ir;
-        Type index_type = index_val.type;
-        Value value_val = emit_expr(*arr_assign->value);
-        std::string value_ir = value_val.ir;
-        Type value_type = value_val.type;
-        const std::string slot = slot_for(arr_assign->name, Type::Array, Type::I32);
-        const std::string ptr_slot = next_temp();
-        body_ << "  " << ptr_slot << " = load i8*, i8** " << slot << "\n";
-        const std::string data = next_temp();
-        body_ << "  " << data << " = bitcast i8* " << ptr_slot << " to i32*\n";
-        const std::string ptr = next_temp();
-        std::string index_final = index_ir;
-        if (index_type == Type::I64)
-        {
-            std::string truncated = next_temp();
-            std::string trunc_line = "  " + truncated + " = trunc i64 " + index_ir + " to i32\n";
-            body_ << trunc_line;
-            index_final = truncated;
-        }
-        if (value_type == Type::I64)
-        {
-            std::string truncated = next_temp();
-            std::string trunc_line = "  " + truncated + " = trunc i64 " + value_ir + " to i32\n";
-            body_ << trunc_line;
-            value_ir = truncated;
-        }
-        body_ << "  " << ptr << " = getelementptr i32, i32* " << data << ", i32 " << index_final << "\n";
-        body_ << "  store i32 " << value_ir << ", i32* " << ptr << "\n";
+        auto element = index_address(arr_assign->name, *arr_assign->index, arr_assign->line, arr_assign->column, true);
+        auto value = emit_expr(*arr_assign->value);
+        const auto stored = coerce(value, value_type(element), arr_assign->line, arr_assign->column,
+                                   "indexed assignment type mismatch", types_[arr_assign->name] == Type::Array);
+        body_ << "  store " << llvm_type_name(element.type, element.pointee, element.struct_name)
+              << " " << stored << ", ptr " << element.ir << "\n";
         return false;
     }
 
@@ -1011,10 +893,11 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
                     body_ << "  call i32 (i8*, ...) @printf("
                           << "i8* bitcast ([6 x i8]* @.yuki_fmt_i64 to i8*), i64 " << arg_value.ir << ")\n";
                 }
-                else if (arg_type == Type::F64)
+                else if (is_float(arg_type))
                 {
+                    const auto promoted = coerce(arg_value, {Type::F64}, call->line, call->column, "expected float");
                     body_ << "  call i32 (i8*, ...) @printf("
-                          << "i8* bitcast ([4 x i8]* @.yuki_fmt_f64 to i8*), double " << arg_value.ir << ")\n";
+                          << "i8* bitcast ([4 x i8]* @.yuki_fmt_f64 to i8*), double " << promoted << ")\n";
                 }
                 else if (arg_type == Type::Str)
                 {
@@ -1311,8 +1194,16 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
                 std::string cmp_left = subject_ir;
                 std::string cmp_right = case_ir;
                 std::string cmp_type = llvm_type_name(subject_type, Type::I32);
+                bool floating = is_float(subject_type) || is_float(case_type);
 
-                if (case_type == Type::I64 && subject_type == Type::I32)
+                if (floating)
+                {
+                    const Type common = subject_type == Type::F64 || case_type == Type::F64 ? Type::F64 : Type::F32;
+                    cmp_type = llvm_type_name(common, Type::I32);
+                    cmp_left = coerce(subject_val, {common}, match_stmt->line, match_stmt->column, "match value type mismatch");
+                    cmp_right = coerce(case_val, {common}, match_case.value->line, match_case.value->column, "match value type mismatch");
+                }
+                else if (case_type == Type::I64 && subject_type == Type::I32)
                 {
                     const std::string sexted = next_temp();
                     body_ << "  " << sexted << " = sext i32 " << subject_ir << " to i64\n";
@@ -1328,7 +1219,8 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
                 }
 
                 const std::string cmp_res = next_temp();
-                body_ << "  " << cmp_res << " = icmp eq " << cmp_type << " " << cmp_left << ", " << cmp_right << "\n";
+                body_ << "  " << cmp_res << (floating ? " = fcmp oeq " : " = icmp eq ")
+                      << cmp_type << " " << cmp_left << ", " << cmp_right << "\n";
                 body_ << "  br i1 " << cmp_res << ", label %" << body_label << ", label %" << next_case_label << "\n";
 
                 body_ << body_label << ":\n";
@@ -1402,22 +1294,10 @@ Value LLVMBackend::emit_call(const CallExpr& call, bool as_statement) {
     for (std::size_t i = 0; i < sig->params.size(); ++i) {
         const auto& p = sig->params[i];
         Value v = emit_expr(*call.args[i], true);
-        if ((p.type == Type::I64 && v.type == Type::I32) || (p.type == Type::I32 && v.type == Type::I64)) {
-            const auto cast = next_temp();
-            body_ << "  " << cast << (p.type == Type::I64 ? " = sext i32 " : " = trunc i64 ")
-                  << v.ir << (p.type == Type::I64 ? " to i64\n" : " to i32\n");
-            v.ir = cast;
-            v.type = p.type;
-        }
-        if (p.type == Type::Ptr && v.type == Type::Ptr && v.ir == "null") {
-            v.pointee = p.pointee;
-            v.struct_name = p.struct_name;
-        }
-        if (!same_type(p, value_type(v)))
-            throw CompileError("type mismatch in call argument " + std::to_string(i + 1) + " to '" + call.name + "'",
-                               call.args[i]->line, call.args[i]->column);
+        const auto arg = coerce(v, p, call.args[i]->line, call.args[i]->column,
+                                "type mismatch in call argument " + std::to_string(i + 1) + " to '" + call.name + "'");
         if (i) args << ", ";
-        args << llvm_type_name(p.type, p.pointee, p.struct_name) << " " << v.ir;
+        args << llvm_type_name(p.type, p.pointee, p.struct_name) << " " << arg;
     }
     std::string result;
     body_ << "  ";
@@ -1512,21 +1392,86 @@ Value LLVMBackend::member_address(const Expr& object, const std::string& member,
     throw CompileError("unknown field '" + member + "' in struct '" + def->name + "'", line, column);
 }
 
-std::string LLVMBackend::coerce_field(Value value, const TypeSpec& type, int line, int column) {
+Value LLVMBackend::offset_pointer(Value pointer, Value index, bool subtract, int line, int column) {
+    if (pointer.type != Type::Ptr || !is_int(index.type))
+        throw CompileError("pointer offset requires an integer index", line, column);
+    const auto index_type = llvm_type_name(index.type, Type::I32);
+    if (subtract)
+    {
+        const auto negated = next_temp();
+        body_ << "  " << negated << " = sub " << index_type << " 0, " << index.ir << "\n";
+        index.ir = negated;
+    }
+    const auto result = next_temp();
+    body_ << "  " << result << " = getelementptr "
+          << llvm_type_name(pointer.pointee, Type::I32, pointer.struct_name)
+          << ", ptr " << pointer.ir << ", " << index_type << " " << index.ir << "\n";
+    pointer.ir = result;
+    return pointer;
+}
+
+Value LLVMBackend::index_address(const std::string& name, const Expr& index_expr, int line, int column, bool write) {
+    auto slot = slots_.find(name);
+    if (slot == slots_.end())
+        throw CompileError("unknown variable '" + name + "'", line, column);
+    auto index = emit_expr(index_expr);
+    if (!is_int(index.type))
+        throw CompileError("index must be an integer", line, column);
+
+    const auto type = types_[name];
+    if (type == Type::Ptr)
+    {
+        auto pointer = load_member({slot->second, false, type, pointee_types_[name], struct_names_[name]});
+        auto offset = offset_pointer(pointer, index, false, line, column);
+        return {offset.ir, false, pointer.pointee, Type::I32, pointer.struct_name};
+    }
+    if (type != Type::Array)
+        throw CompileError("indexing requires an array or pointer", line, column);
+    if (write && consts_.count(name))
+        throw CompileError("cannot assign to const array '" + name + "'", line, column);
+
+    // Managed arrays still have their original i32 element layout.
+    auto data = load_member({slot->second, false, Type::Array});
+    auto offset = offset_pointer({data.ir, false, Type::Ptr, Type::I32}, index, false, line, column);
+    return {offset.ir, false, Type::I32};
+}
+
+std::string LLVMBackend::coerce(Value value, const TypeSpec& type, int line, int column,
+                                const std::string& diagnostic, bool allow_bool) {
     if (accepts(type, value))
         return value.ir;
+    if (!is_numeric(type.type) ||
+        (!is_numeric(value.type) && !(allow_bool && value.type == Type::Bool)))
+        throw CompileError(diagnostic, line, column);
 
     const auto result = next_temp();
-    if (type.type == Type::I32 && value.type == Type::I64)
-        body_ << "  " << result << " = trunc i64 " << value.ir << " to i32\n";
-    else if (type.type == Type::I64 && value.type == Type::I32)
-        body_ << "  " << result << " = sext i32 " << value.ir << " to i64\n";
-    else if (type.type == Type::F64 && (value.type == Type::I32 || value.type == Type::I64))
-        body_ << "  " << result << " = sitofp " << llvm_type_name(value.type, value.pointee)
-              << " " << value.ir << " to double\n";
+    const auto from = llvm_type_name(value.type, value.pointee, value.struct_name);
+    const auto to = llvm_type_name(type.type, type.pointee, type.struct_name);
+    if (value.type == Type::Bool)
+        body_ << "  " << result << " = " << (is_float(type.type) ? "uitofp" : "zext")
+              << " i1 " << value.ir << " to " << to << "\n";
+    else if (is_float(value.type) && is_int(type.type))
+    {
+        body_ << "  " << result << " = call " << to << " @llvm.fptosi.sat." << to
+              << (value.type == Type::F32 ? ".f32" : ".f64")
+              << "(" << from << " " << value.ir << ")\n";
+    }
     else
-        throw CompileError("field type mismatch", line, column);
+    {
+        const char* instruction;
+        if (is_float(value.type) && is_float(type.type))
+            instruction = type.type == Type::F64 ? "fpext" : "fptrunc";
+        else if (is_float(type.type))
+            instruction = "sitofp";
+        else
+            instruction = type.type == Type::I64 ? "sext" : "trunc";
+        body_ << "  " << result << " = " << instruction << " " << from << " " << value.ir << " to " << to << "\n";
+    }
     return result;
+}
+
+std::string LLVMBackend::coerce_field(Value value, const TypeSpec& type, int line, int column) {
+    return coerce(value, type, line, column, "field type mismatch");
 }
 
 Value LLVMBackend::emit_value(const Expr& expr) {
@@ -1537,7 +1482,14 @@ Value LLVMBackend::emit_value(const Expr& expr) {
 
     if (const auto* floating = dynamic_cast<const FloatExpr*>(&expr))
     {
-        return {std::to_string(floating->value), false, Type::F64};
+        return {float_literal(floating->value), false, Type::F64};
+    }
+
+    if (const auto* cast = dynamic_cast<const CastExpr*>(&expr))
+    {
+        auto value = emit_expr(*cast->operand);
+        const auto result = coerce(value, {cast->type}, cast->line, cast->column, "invalid numeric cast", true);
+        return {result, false, cast->type};
     }
 
     if (const auto* boolean = dynamic_cast<const BoolExpr*>(&expr))
@@ -1665,8 +1617,8 @@ if (global_name.empty())
                 value = "zeroinitializer";
             else if (field.type == Type::Str || field.type == Type::Ptr)
                 value = "null";
-            else if (field.type == Type::F64)
-                value = std::to_string(static_cast<double>(field.default_value));
+            else if (is_float(field.type))
+                value = float_literal(field.default_float, field.type);
             else
                 value = std::to_string(field.default_value);
             body_ << "  store " << llvm_type_name(field.type, field.pointee, field.struct_name)
@@ -1695,6 +1647,10 @@ if (global_name.empty())
                                    incdec->line, incdec->column);
             }
             Type var_type = types_[name->name];
+            if (!is_numeric(var_type))
+                throw CompileError("increment/decrement requires a numeric variable", incdec->line, incdec->column);
+            if (consts_.count(name->name))
+                throw CompileError("cannot assign to const variable '" + name->name + "'", incdec->line, incdec->column);
             Type var_pointee = pointee_types_[name->name];
             std::string var_struct_name = struct_names_[name->name];
             const std::string slot = it->second;
@@ -1706,13 +1662,15 @@ if (global_name.empty())
             bool is_add = (incdec->op == IncDecExpr::Op::PreInc || incdec->op == IncDecExpr::Op::PostInc);
             if (is_add)
             {
-                body_ << "  " << new_val << " = add " << llvm_type_name(var_type, var_pointee, var_struct_name)
-                      << " " << load_val << ", 1\n";
+                body_ << "  " << new_val << (is_float(var_type) ? " = fadd " : " = add ")
+                      << llvm_type_name(var_type, var_pointee, var_struct_name)
+                      << " " << load_val << (is_float(var_type) ? ", 1.0\n" : ", 1\n");
             }
             else
             {
-                body_ << "  " << new_val << " = sub " << llvm_type_name(var_type, var_pointee, var_struct_name)
-                      << " " << load_val << ", 1\n";
+                body_ << "  " << new_val << (is_float(var_type) ? " = fsub " : " = sub ")
+                      << llvm_type_name(var_type, var_pointee, var_struct_name)
+                      << " " << load_val << (is_float(var_type) ? ", 1.0\n" : ", 1\n");
             }
             body_ << "  store " << llvm_type_name(var_type, var_pointee, var_struct_name) << " " << new_val
                   << ", " << llvm_ptr_type(var_type, var_pointee, var_struct_name) << " " << slot << "\n";
@@ -1726,7 +1684,7 @@ if (global_name.empty())
             {
                 result_ir = load_val;
             }
-            return {result_ir, false, Type::I32};
+            return {result_ir, false, var_type};
         }
         throw CompileError("cannot increment/decrement non-variable", incdec->line, incdec->column);
     }
@@ -1751,35 +1709,27 @@ if (global_name.empty())
                 var_type == Type::Callback ? callback_vars_.at(name->name) : Callback{}};
     }
 
-if (const auto* array_access = dynamic_cast<const ArrayAccessExpr*>(&expr))
+    if (const auto* array_access = dynamic_cast<const ArrayAccessExpr*>(&expr))
     {
-        const Value index_value = emit_expr(*array_access->index);
-        const std::string index = as_i32(index_value);
-        Type var_type = types_[array_access->name];
-        std::string var_struct_name = struct_names_[array_access->name];
-        if (var_type == Type::Str)
+        auto slot = slots_.find(array_access->name);
+        if (slot != slots_.end() && types_[array_access->name] == Type::Str)
         {
-            const std::string slot = slot_for(array_access->name, Type::Str, Type::I32);
-            const std::string ptr_slot = next_temp();
-            body_ << "  " << ptr_slot << " = load i8*, i8** " << slot << "\n";
-            const std::string ptr = next_temp();
-            body_ << "  " << ptr << " = getelementptr i8, i8* " << ptr_slot << ", i32 " << index << "\n";
-            const std::string result = next_temp();
-            body_ << "  " << result << " = load i8, i8* " << ptr << "\n";
-            const std::string result_i32 = next_temp();
-            body_ << "  " << result_i32 << " = zext i8 " << result << " to i32\n";
-            return {result_i32, false, Type::I32};
+            auto index = emit_expr(*array_access->index);
+            if (!is_int(index.type))
+                throw CompileError("index must be an integer", array_access->line, array_access->column);
+            const auto data = next_temp();
+            body_ << "  " << data << " = load ptr, ptr " << slot->second << "\n";
+            const auto ptr = next_temp();
+            body_ << "  " << ptr << " = getelementptr i8, ptr " << data << ", "
+                  << llvm_type_name(index.type, Type::I32) << " " << index.ir << "\n";
+            const auto result = next_temp();
+            body_ << "  " << result << " = load i8, ptr " << ptr << "\n";
+            const auto widened = next_temp();
+            body_ << "  " << widened << " = zext i8 " << result << " to i32\n";
+            return {widened, false, Type::I32};
         }
-        const std::string slot = slot_for(array_access->name, Type::Array, Type::I32);
-        const std::string ptr_slot = next_temp();
-        body_ << "  " << ptr_slot << " = load i8*, i8** " << slot << "\n";
-        const std::string data = next_temp();
-        body_ << "  " << data << " = bitcast i8* " << ptr_slot << " to i32*\n";
-        const std::string ptr = next_temp();
-        body_ << "  " << ptr << " = getelementptr i32, i32* " << data << ", i32 " << index << "\n";
-        const std::string result = next_temp();
-        body_ << "  " << result << " = load i32, i32* " << ptr << "\n";
-        return {result, false, Type::I32};
+        return load_member(index_address(array_access->name, *array_access->index,
+                                         array_access->line, array_access->column, false));
     }
 
     if (const auto* deref = dynamic_cast<const DerefExpr*>(&expr))
@@ -1811,7 +1761,12 @@ if (const auto* array_access = dynamic_cast<const ArrayAccessExpr*>(&expr))
                 throw CompileError("pointer to pointer types are not supported", addr->line, addr->column);
             return {location.ir, false, Type::Ptr, location.type, location.struct_name};
         }
-        throw CompileError("address-of requires a variable or field", addr->line, addr->column);
+        if (const auto* index = dynamic_cast<const ArrayAccessExpr*>(addr->operand.get()))
+        {
+            auto location = index_address(index->name, *index->index, addr->line, addr->column, true);
+            return {location.ir, false, Type::Ptr, location.type, location.struct_name};
+        }
+        throw CompileError("address-of requires a variable, field or element", addr->line, addr->column);
     }
 
     if (const auto* unary = dynamic_cast<const UnaryExpr*>(&expr))
@@ -1859,8 +1814,12 @@ if (const auto* binary = dynamic_cast<const BinaryExpr*>(&expr))
 
 if (binary->op == BinOp::Concat)
         {
-            const std::string left = emit_expr(*binary->left).ir;
-            const std::string right = emit_expr(*binary->right).ir;
+            auto lhs = emit_expr(*binary->left);
+            auto rhs = emit_expr(*binary->right);
+            if (lhs.type != Type::Str || rhs.type != Type::Str)
+                throw CompileError("concatenation requires strings", binary->line, binary->column);
+            const std::string left = lhs.ir;
+            const std::string right = rhs.ir;
             const std::string len_left = next_temp();
             const std::string len_right = next_temp();
             const std::string sum = next_temp();
@@ -1880,6 +1839,13 @@ if (binary->op == BinOp::Concat)
 
         if (left_val.type == Type::Ptr || right_val.type == Type::Ptr)
         {
+            if ((binary->op == BinOp::Add || binary->op == BinOp::Sub) &&
+                left_val.type == Type::Ptr && is_int(right_val.type))
+                return offset_pointer(left_val, right_val, binary->op == BinOp::Sub, binary->line, binary->column);
+            if (binary->op == BinOp::Add && right_val.type == Type::Ptr && is_int(left_val.type))
+                return offset_pointer(right_val, left_val, false, binary->line, binary->column);
+            if (binary->op == BinOp::Add || binary->op == BinOp::Sub)
+                throw CompileError("pointer offset requires an integer index", binary->line, binary->column);
             if (left_val.type != Type::Ptr || right_val.type != Type::Ptr ||
                 (binary->op != BinOp::Eq && binary->op != BinOp::Ne) ||
                 (!accepts(value_type(left_val), right_val) && !accepts(value_type(right_val), left_val)))
@@ -1890,288 +1856,55 @@ if (binary->op == BinOp::Concat)
             return {result, true, Type::Bool};
         }
 
-        Type left_orig = left_val.type;
-        Type right_orig = right_val.type;
+        if (left_val.type == Type::Str || right_val.type == Type::Str)
+        {
+            if (left_val.type != Type::Str || right_val.type != Type::Str ||
+                (binary->op != BinOp::Eq && binary->op != BinOp::Ne))
+                throw CompileError("invalid string comparison", binary->line, binary->column);
+            const auto compared = next_temp();
+            body_ << "  " << compared << " = call i32 @strcmp(i8* " << left_val.ir << ", i8* " << right_val.ir << ")\n";
+            const auto result = next_temp();
+            body_ << "  " << result << " = icmp " << (binary->op == BinOp::Eq ? "eq" : "ne")
+                  << " i32 " << compared << ", 0\n";
+            return {result, true, Type::Bool};
+        }
+
+        if ((!is_numeric(left_val.type) && left_val.type != Type::Bool) ||
+            (!is_numeric(right_val.type) && right_val.type != Type::Bool))
+            throw CompileError("numeric operator requires numeric operands", binary->line, binary->column);
 
         Type result_type = Type::I32;
         if (left_val.type == Type::F64 || right_val.type == Type::F64)
-        {
             result_type = Type::F64;
-        }
+        else if (left_val.type == Type::F32 || right_val.type == Type::F32)
+            result_type = Type::F32;
         else if (left_val.type == Type::I64 || right_val.type == Type::I64)
-        {
             result_type = Type::I64;
-        }
 
-        auto promote_to = [&](Value& v, Type target) -> std::string {
-            if (v.type == target)
-            {
-                return v.ir;
-            }
-            if (v.type == Type::Ptr || v.type == Type::Str)
-            {
-                return v.ir;
-            }
-            const std::string result = next_temp();
-            if (target == Type::F64 && v.type == Type::I32)
-            {
-                body_ << "  " << result << " = sitofp i32 " << v.ir << " to double\n";
-            }
-            else if (target == Type::F64 && v.type == Type::I64)
-            {
-                body_ << "  " << result << " = sitofp i64 " << v.ir << " to double\n";
-            }
-            else if (target == Type::I64 && v.type == Type::I32)
-            {
-                body_ << "  " << result << " = sext i32 " << v.ir << " to i64\n";
-            }
-            else if (target == Type::I32 && v.type == Type::I64)
-            {
-                body_ << "  " << result << " = trunc i64 " << v.ir << " to i32\n";
-            }
-            else
-            {
-                body_ << "  " << result << " = " << v.ir << "\n";
-            }
-            v.ir = result;
-            v.type = target;
-            return v.ir;
-        };
-
-        const std::string left = promote_to(left_val, result_type);
-        const std::string right = promote_to(right_val, result_type);
-
-        std::string llvm_type;
-        if (result_type == Type::F64)
-        {
-            llvm_type = "double";
-        }
-        else if (result_type == Type::I64)
-        {
-            llvm_type = "i64";
-        }
-        else
-        {
-            llvm_type = "i32";
-        }
-
-        const std::string cmp_type = llvm_type;
-        const std::string left_cmp = left;
-        const std::string right_cmp = right;
-
-        std::string instruction;
-        bool is_comparison = false;
-        bool is_str_cmp = false;
-        bool is_float_cmp = false;
+        const auto lhs = coerce(left_val, {result_type}, binary->line, binary->column, "invalid numeric operand", true);
+        const auto rhs = coerce(right_val, {result_type}, binary->line, binary->column, "invalid numeric operand", true);
+        const bool fp = is_float(result_type);
+        bool comparison = false;
+        const char* instruction = nullptr;
         switch (binary->op)
         {
-            case BinOp::Add:
-                if (result_type == Type::F64)
-                {
-                    instruction = "fadd";
-                }
-                else
-                {
-                    instruction = "add";
-                }
-                break;
-            case BinOp::Sub:
-                if (result_type == Type::F64)
-                {
-                    instruction = "fsub";
-                }
-                else
-                {
-                    instruction = "sub";
-                }
-                break;
-            case BinOp::Mul:
-                if (result_type == Type::F64)
-                {
-                    instruction = "fmul";
-                }
-                else
-                {
-                    instruction = "mul";
-                }
-                break;
-            case BinOp::Div:
-                if (result_type == Type::F64)
-                {
-                    instruction = "fdiv";
-                }
-                else
-                {
-                    instruction = "sdiv";
-                }
-                break;
-            case BinOp::Lt:
-                if (result_type == Type::F64)
-                {
-                    instruction = "fcmp olt";
-                }
-                else
-                {
-                    instruction = "icmp slt";
-                }
-                is_comparison = true;
-                if (result_type == Type::F64)
-                {
-                    is_float_cmp = true;
-                }
-                else
-                {
-                    is_float_cmp = false;
-                }
-                break;
-            case BinOp::Le:
-                if (result_type == Type::F64)
-                {
-                    instruction = "fcmp oeq";
-                }
-                else
-                {
-                    instruction = "icmp sle";
-                }
-                is_comparison = true;
-                if (result_type == Type::F64)
-                {
-                    is_float_cmp = true;
-                }
-                else
-                {
-                    is_float_cmp = false;
-                }
-                break;
-            case BinOp::Gt:
-                if (result_type == Type::F64)
-                {
-                    instruction = "fcmp ogt";
-                }
-                else
-                {
-                    instruction = "icmp sgt";
-                }
-                is_comparison = true;
-                if (result_type == Type::F64)
-                {
-                    is_float_cmp = true;
-                }
-                else
-                {
-                    is_float_cmp = false;
-                }
-                break;
-            case BinOp::Ge:
-                if (result_type == Type::F64)
-                {
-                    instruction = "fcmp oge";
-                }
-                else
-                {
-                    instruction = "icmp sge";
-                }
-                is_comparison = true;
-                if (result_type == Type::F64)
-                {
-                    is_float_cmp = true;
-                }
-                else
-                {
-                    is_float_cmp = false;
-                }
-                break;
-            case BinOp::Eq:
-                if (left_orig == Type::Str && right_orig == Type::Str)
-                {
-                    is_comparison = true;
-                    is_str_cmp = true;
-                }
-                else
-                {
-                    if (result_type == Type::F64)
-                    {
-                        instruction = "fcmp oeq";
-                    }
-                    else
-                    {
-                        instruction = "icmp eq";
-                    }
-                    is_comparison = true;
-                    if (result_type == Type::F64)
-                    {
-                        is_float_cmp = true;
-                    }
-                    else
-                    {
-                        is_float_cmp = false;
-                    }
-                    break;
-                }
-                break;
-            case BinOp::Ne:
-                if (left_orig == Type::Str && right_orig == Type::Str)
-                {
-                    is_comparison = true;
-                    is_str_cmp = true;
-                }
-                else
-                {
-                    if (result_type == Type::F64)
-                    {
-                        instruction = "fcmp one";
-                    }
-                    else
-                    {
-                        instruction = "icmp ne";
-                    }
-                    is_comparison = true;
-                    if (result_type == Type::F64)
-                    {
-                        is_float_cmp = true;
-                    }
-                    else
-                    {
-                        is_float_cmp = false;
-                    }
-                    break;
-                }
-                break;
-            case BinOp::Mod:
-                instruction = "srem";
-                break;
-            case BinOp::And:
-            case BinOp::Or:
-                throw CompileError("internal compiler error: logical op handled earlier",
-                                   binary->left->line, binary->left->column);
+            case BinOp::Add: instruction = fp ? "fadd" : "add"; break;
+            case BinOp::Sub: instruction = fp ? "fsub" : "sub"; break;
+            case BinOp::Mul: instruction = fp ? "fmul" : "mul"; break;
+            case BinOp::Div: instruction = fp ? "fdiv" : "sdiv"; break;
+            case BinOp::Mod: instruction = fp ? "frem" : "srem"; break;
+            case BinOp::Lt: instruction = fp ? "fcmp olt" : "icmp slt"; comparison = true; break;
+            case BinOp::Le: instruction = fp ? "fcmp ole" : "icmp sle"; comparison = true; break;
+            case BinOp::Gt: instruction = fp ? "fcmp ogt" : "icmp sgt"; comparison = true; break;
+            case BinOp::Ge: instruction = fp ? "fcmp oge" : "icmp sge"; comparison = true; break;
+            case BinOp::Eq: instruction = fp ? "fcmp oeq" : "icmp eq"; comparison = true; break;
+            case BinOp::Ne: instruction = fp ? "fcmp une" : "icmp ne"; comparison = true; break;
+            default: throw CompileError("invalid numeric operator", binary->line, binary->column);
         }
-
-        const std::string result = next_temp();
-        Type return_type = Type::Bool;
-        if (!is_comparison)
-        {
-            return_type = result_type;
-        }
-        if (is_str_cmp)
-        {
-            body_ << "  " << result << " = call i32 @strcmp(i8* " << left << ", i8* " << right << ")\n";
-            const std::string cmp_result = next_temp();
-            std::string icmp_op;
-            if (binary->op == BinOp::Eq)
-            {
-                icmp_op = "eq";
-            }
-            else
-            {
-                icmp_op = "ne";
-            }
-            body_ << "  " << cmp_result << " = icmp " << icmp_op
-                  << " i32 " << result << ", 0\n";
-            return {cmp_result, true, Type::Bool};
-        }
-        body_ << "  " << result << " = " << instruction
-              << " " << cmp_type << " " << left_cmp << ", " << right_cmp << "\n";
-        return {result, is_comparison, return_type};
+        const auto result = next_temp();
+        body_ << "  " << result << " = " << instruction << " " << llvm_type_name(result_type, Type::I32)
+              << " " << lhs << ", " << rhs << "\n";
+        return {result, comparison, comparison ? Type::Bool : result_type};
     }
 
     if (const auto* method_call = dynamic_cast<const MethodCallExpr*>(&expr))
@@ -2364,11 +2097,8 @@ Value LLVMBackend::emit_module_call(const CallExpr& call) {
     for (std::size_t i = 0; i < call.args.size(); ++i)
     {
         Value arg_value = emit_expr(*call.args[i]);
-        if (arg_value.type != mfn->param_types[i])
-        {
-            throw CompileError("type mismatch in module call argument", call.line, call.column);
-        }
-        arg_ir.push_back(arg_value.ir);
+        arg_ir.push_back(coerce(arg_value, {mfn->param_types[i]}, call.line, call.column,
+                                "type mismatch in module call argument"));
     }
 
     std::string result = next_temp();

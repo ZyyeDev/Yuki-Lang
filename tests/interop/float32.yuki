@@ -1,0 +1,51 @@
+struct Buffer
+    count: i32
+    scale: f32
+    values: ptr f32
+    flags: ptr i32
+    wide: f64
+end
+
+extern apply_f32(cb: function(f32, f32) -> f32, a: f32, b: f32): f32
+extern native_add_f32(a: f32, b: f32): f32
+extern get_native_f32(): function(f32, f32) -> f32
+extern get_buffer(): ptr Buffer
+extern apply_buffer(cb: function(ptr Buffer, f32) -> f32, buffer: ptr Buffer, n: f32): f32
+extern check_buffer(buffer: ptr Buffer): i32
+
+function add(a: f32, b: f32) -> f32
+    return a + b
+end
+
+function modify(buffer: ptr Buffer, n: f32) -> f32
+    var values = buffer.values
+    var flags = buffer.flags
+    var next = values + 1
+    next[0] = next[0] * n
+    var third = address values[2]
+    third.value = third.value + n
+    var first = third - 2
+    print(first[0])
+    flags[1] = i32(values[1])
+    buffer.scale = n
+    buffer.wide = f64(n)
+    return values[1] + values[2]
+end
+
+function main() -> i32
+    print(apply_f32(add, 1.25, 2.5))
+    print(native_add_f32(3, 0.5))
+    var native = get_native_f32()
+    print(native(f32(1.5), 2))
+    var buffer = get_buffer()
+    print(apply_buffer(modify, buffer, 2.0))
+    var checked = check_buffer(buffer) >= 1
+    if checked
+        print(1)
+    else
+        print(0)
+    end
+    var copy = Buffer{buffer.count, buffer.scale, buffer.values, buffer.flags, buffer.wide}
+    print(check_buffer(address copy))
+    return 0
+end

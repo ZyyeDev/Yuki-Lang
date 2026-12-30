@@ -1007,6 +1007,19 @@ ExprPtr Parser::parse_unary() {
 ExprPtr Parser::parse_primary() {
     const Token& token = peek();
 
+    if (check(TokenKind::I32) || check(TokenKind::I64) || check(TokenKind::F32) || check(TokenKind::F64))
+    {
+        Type target = Type::I32;
+        if (check(TokenKind::I64)) target = Type::I64;
+        else if (check(TokenKind::F32)) target = Type::F32;
+        else if (check(TokenKind::F64)) target = Type::F64;
+        ++current_;
+        consume(TokenKind::LeftParen, "expected '(' after cast type");
+        auto operand = parse_expression();
+        consume(TokenKind::RightParen, "expected ')' after cast");
+        return at(std::make_unique<CastExpr>(target, std::move(operand)), token);
+    }
+
     if (match(TokenKind::StringLiteral))
     {
         return at(std::make_unique<StringExpr>(token.text), token);
@@ -1021,7 +1034,7 @@ ExprPtr Parser::parse_primary() {
         }
         catch (const std::exception&)
         {
-            value = 0.0;
+            fail(token, "floating point literal is outside the supported range");
         }
         return at(std::make_unique<FloatExpr>(value), token);
     }
@@ -1257,6 +1270,7 @@ Type Parser::parse_type(Type& out_pointee, std::string& out_struct_name, Callbac
         type = Type::Ptr;
         if (match(TokenKind::I32)) out_pointee = Type::I32;
         else if (match(TokenKind::I64)) out_pointee = Type::I64;
+        else if (match(TokenKind::F32)) out_pointee = Type::F32;
         else if (match(TokenKind::F64)) out_pointee = Type::F64;
         else if (match(TokenKind::Bool)) out_pointee = Type::Bool;
         else if (match(TokenKind::String)) out_pointee = Type::Str;
@@ -1272,6 +1286,7 @@ Type Parser::parse_type(Type& out_pointee, std::string& out_struct_name, Callbac
     if (match(TokenKind::Array))
     {
         type = Type::Array;
+        if (check(TokenKind::F32)) fail(peek(), "managed f32 arrays are not supported; use ptr f32");
         if (match(TokenKind::I32)) out_pointee = Type::I32;
         else if (match(TokenKind::I64)) out_pointee = Type::I64;
         else if (match(TokenKind::F64)) out_pointee = Type::F64;
@@ -1288,6 +1303,7 @@ Type Parser::parse_type(Type& out_pointee, std::string& out_struct_name, Callbac
 
     if (match(TokenKind::I32)) type = Type::I32;
     else if (match(TokenKind::I64)) type = Type::I64;
+    else if (match(TokenKind::F32)) type = Type::F32;
     else if (match(TokenKind::F64)) type = Type::F64;
     else if (match(TokenKind::Bool)) type = Type::Bool;
     else if (match(TokenKind::String)) type = Type::Str;
@@ -1365,18 +1381,23 @@ StructDef Parser::parse_struct_def() {
             field_type = parse_type(field_pointee, field_struct_name);
             bool has_default = false;
             std::int32_t default_value = 0;
+            double default_float = 0.0;
             if (match(TokenKind::Equal))
             {
                 auto expr = parse_expression();
-                auto* int_expr = dynamic_cast<const IntExpr*>(expr.get());
-                if (!int_expr)
+                if (auto* int_expr = dynamic_cast<const IntExpr*>(expr.get()))
                 {
-                    fail(peek(), "default value must be an integer literal");
+                    default_value = int_expr->value;
+                    default_float = int_expr->value;
                 }
+                else if (auto* float_expr = dynamic_cast<const FloatExpr*>(expr.get());
+                         float_expr && (field_type == Type::F32 || field_type == Type::F64))
+                    default_float = float_expr->value;
+                else
+                    fail(peek(), "default value must be a compatible numeric literal");
                 has_default = true;
-                default_value = int_expr->value;
             }
-            def.fields.push_back(StructField{field_name, field_type, field_struct_name, has_default, default_value, field_pointee});
+            def.fields.push_back(StructField{field_name, field_type, field_struct_name, has_default, default_value, field_pointee, default_float});
             statement_end();
         }
         consume(TokenKind::RightBrace, "expected '}' to close struct");
@@ -1398,18 +1419,23 @@ StructDef Parser::parse_struct_def() {
             field_type = parse_type(field_pointee, field_struct_name);
             bool has_default = false;
             std::int32_t default_value = 0;
+            double default_float = 0.0;
             if (match(TokenKind::Equal))
             {
                 auto expr = parse_expression();
-                auto* int_expr = dynamic_cast<const IntExpr*>(expr.get());
-                if (!int_expr)
+                if (auto* int_expr = dynamic_cast<const IntExpr*>(expr.get()))
                 {
-                    fail(peek(), "default value must be an integer literal");
+                    default_value = int_expr->value;
+                    default_float = int_expr->value;
                 }
+                else if (auto* float_expr = dynamic_cast<const FloatExpr*>(expr.get());
+                         float_expr && (field_type == Type::F32 || field_type == Type::F64))
+                    default_float = float_expr->value;
+                else
+                    fail(peek(), "default value must be a compatible numeric literal");
                 has_default = true;
-                default_value = int_expr->value;
             }
-            def.fields.push_back(StructField{field_name, field_type, field_struct_name, has_default, default_value, field_pointee});
+            def.fields.push_back(StructField{field_name, field_type, field_struct_name, has_default, default_value, field_pointee, default_float});
             statement_end();
         }
         consume(TokenKind::End, "expected 'end' to close struct");

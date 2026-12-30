@@ -64,7 +64,11 @@ private:
     Value emit_value(const Expr& expr);
     Value member_address(const Expr& object, const std::string& member, int line, int column, bool write);
     Value load_member(const Value& address);
+    std::string coerce(Value value, const TypeSpec& type, int line, int column,
+                       const std::string& diagnostic, bool allow_bool = false);
     std::string coerce_field(Value value, const TypeSpec& type, int line, int column);
+    Value index_address(const std::string& name, const Expr& index, int line, int column, bool write);
+    Value offset_pointer(Value pointer, Value index, bool subtract, int line, int column);
     void validate_type(const TypeSpec& type, int line, int column);
     Value emit_call(const CallExpr& call, bool as_statement);
     Value emit_module_call(const CallExpr& call);

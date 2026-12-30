@@ -10,7 +10,7 @@ namespace yuki
 {
 enum class Type
 {
-    I32, I64, F64, Bool, Str, Void, Array, Ptr, Struct, Callback
+    I32, I64, F32, F64, Bool, Str, Void, Array, Ptr, Struct, Callback
 };
 
 struct Signature;
@@ -74,6 +74,12 @@ struct FloatExpr : Expr
 {
     double value;
     explicit FloatExpr(double v) : value(v) { type = Type::F64; }
+};
+
+struct CastExpr : Expr
+{
+    ExprPtr operand;
+    CastExpr(Type target, ExprPtr value) : operand(std::move(value)) { type = target; }
 };
 
 struct NameExpr : Expr
@@ -494,6 +500,7 @@ struct StructField
     bool has_default = false;
     std::int32_t default_value = 0;
     Type pointee = Type::I32;
+    double default_float = 0.0;
 };
 
 struct StructDef

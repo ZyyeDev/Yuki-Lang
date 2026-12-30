@@ -20,6 +20,12 @@ with tempfile.TemporaryDirectory() as tmp:
                "12", "2.000000", "22", "36", "34", "3.000000", "44", "81"]:
         sys.exit(f"unexpected C/Yuki roundtrip: {got}")
 
+    subprocess.run([compiler, "--emit-obj", fixture / "float32.yuki", "-o", obj], check=True)
+    subprocess.run(["clang", obj, fixture / "float32.c", "-o", exe], check=True)
+    got = subprocess.check_output([exe], text=True, timeout=10).splitlines()
+    if got != ["3.750000", "3.500000", "3.500000", "1.250000", "3.250000", "1", "1"]:
+        sys.exit(f"unexpected f32 C/Yuki roundtrip: {got}")
+
     bad_programs = [
         ("var f: function(i32) -> i64 = identity", "callback initializer"),
         ("var f: function() -> i32 = identity", "callback initializer"),
@@ -43,6 +49,16 @@ with tempfile.TemporaryDirectory() as tmp:
         ("var a: i32 = 1\n    var p = address a\n    print(p.missing)", "scalar pointer"),
         ("var a: i32 = 1\n    var p: ptr i64 = address a", "pointer initializer"),
         ("var p: ptr State = null\n    var q: ptr Other = null\n    print(p == q)", "invalid pointer comparison"),
+        ("var x: f32 = \"abc\"", "initializer type mismatch"),
+        ("var x = f32(\"abc\")", "invalid numeric cast"),
+        ("install_f32(wrong)", "type mismatch in call argument"),
+        ("use_f32(false)", "type mismatch in call argument"),
+        ("var d: f64 = 1.0\n    var p: ptr f32 = address d", "pointer initializer"),
+        ("var x: f32 = 1.0\n    var p = address x\n    print(p[f32(0)])", "index must be an integer"),
+        ("var x: f32 = 1.0\n    var p = address x\n    var q = p + f32(1)", "pointer offset requires an integer index"),
+        ("var x: f32 = 1.0\n    var p = address x\n    p[0] = \"abc\"", "indexed assignment type mismatch"),
+        ("var x: f32 = 1.0\n    print(x[0])", "indexing requires an array or pointer"),
+        ("var xs: array f32 = [1.0]", "managed f32 arrays are not supported"),
     ]
     prelude = """struct State
     count: i32
@@ -51,6 +67,8 @@ struct Other
     count: i32
 end
 extern install(f: function(i32) -> i32): void
+extern install_f32(f: function(f32) -> f32): void
+extern use_f32(x: f32): void
 extern use_state(f: function(ptr State) -> ptr State): void
 extern take_state(p: ptr State): void
 function wrong_state(p: ptr Other) -> ptr Other
@@ -76,4 +94,4 @@ end
     if result.returncode == 0 or "pointer return type mismatch" not in result.stderr:
         sys.exit(f"expected mismatched pointer return error, got: {result.stderr}")
 
-print("ok: native callbacks, typed struct contexts, and signature checks")
+print("ok: native callbacks, typed struct contexts, f32 ABI and signature checks")

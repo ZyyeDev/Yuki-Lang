@@ -1,0 +1,92 @@
+struct Sample
+    tag: i32
+    value: f32 = 0.125
+    wide: f64 = 0.5
+end
+
+function calc(a: f32, b: f32) -> f32
+    var x = a + b
+    x -= f32(1.0)
+    x *= f32(2.0)
+    x /= f32(2.0)
+    x %= f32(1.5)
+    return x
+end
+
+function le(a: f64, b: f64) -> bool
+    return a <= b
+end
+
+function read_number() -> i32
+    return 1
+end
+
+function main() -> i32
+    var a: f32 = 1.25
+    var b: f32 = 2.5
+    var sum = a + b
+    print(sum)
+    print(b - a)
+    print(a <= b)
+    print(b <= a)
+    print(b >= a)
+    print(a < b)
+    print(b > a)
+    print(a != b)
+    print(a == a)
+    print(calc(a, b))
+
+    print(f32(16777216) + f32(1) == f32(16777216))
+    print(f64(a) + b)
+    print(le(1.0, 2.0))
+    print(le(2.0, 1.0))
+    var tiny = f32(1e-30)
+    print(tiny > f32(0))
+    print(1e-12 > 0.0)
+    var x: i32 = f32(-3.75)
+    print(x)
+    print(i32(f32(1e30)))
+    print(i32(f32(-1e30)))
+    var nan = f32(0) / f32(0)
+    print(i32(nan))
+    print(nan != nan)
+
+    var sample = Sample{7}
+    print(sample.value)
+    print(sample.wide)
+    sample.value = 3.25
+    var p = address sample.value
+    p[0] = p[0] * f32(2)
+    print(sample.value)
+    var off = p + 0
+    off.value = 1.5
+    print(sample.value)
+    var y = sample.wide - sample.wide
+    sample.wide = y
+    print(sample.wide)
+    var increment: f32 = 2.5
+    var old = increment++
+    print(old)
+    print(increment)
+    var scripted = read_number() >= 0
+    if scripted
+        print(42)
+    end
+    var wide: i64 = 9
+    if wide
+        print(43)
+    end
+    if a
+        print(44)
+    end
+    match a
+    case f32(1.25) =>
+        print(45)
+    case _ =>
+        print(0)
+    end
+    print(math.sqrt(f32(4)))
+    print(i64(f32(1e30)))
+    print(i64(f32(-1e30)))
+    return 0
+end

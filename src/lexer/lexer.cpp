@@ -400,6 +400,10 @@ Token Lexer::identifier() {
     {
         kind = TokenKind::I64;
     }
+    else if (text == "f32")
+    {
+        kind = TokenKind::F32;
+    }
     else if (text == "f64")
     {
         kind = TokenKind::F64;
@@ -530,17 +534,30 @@ Token Lexer::number() {
         advance();
     }
 
+    bool floating = false;
     if (peek() == '.' && std::isdigit(static_cast<unsigned char>(peek_next())))
     {
+        floating = true;
         advance();
         while (std::isdigit(static_cast<unsigned char>(peek())))
         {
             advance();
         }
-        return {TokenKind::Float, source_.substr(start, pos_ - start), line, column};
     }
 
-    return {TokenKind::Number, source_.substr(start, pos_ - start), line, column};
+    if (peek() == 'e' || peek() == 'E')
+    {
+        std::size_t offset = (peek_next() == '+' || peek_next() == '-') ? 2 : 1;
+        if (std::isdigit(static_cast<unsigned char>(peek_next(offset))))
+        {
+            floating = true;
+            advance();
+            if (offset == 2) advance();
+            while (std::isdigit(static_cast<unsigned char>(peek()))) advance();
+        }
+    }
+
+    return {floating ? TokenKind::Float : TokenKind::Number, source_.substr(start, pos_ - start), line, column};
 }
 
 }

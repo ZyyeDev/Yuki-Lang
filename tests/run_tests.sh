@@ -15,6 +15,9 @@ for src in "$DIR"/*.yuki; do
         actual="$("$YUKIC" "$src" -o "$WORK/$name.ll" 2>&1 | sed 's|^.*\.yuki:||')"
         expected="$(cat "$DIR/$name.err")"
     fi
+    # Native Windows programs print CRLF when this runs under Git Bash.
+    actual="$(printf '%s' "$actual" | sed 's/\r$//')"
+    expected="$(printf '%s' "$expected" | sed 's/\r$//')"
     if [ "$actual" = "$expected" ]; then
         echo "ok    $name"
     else

@@ -132,19 +132,42 @@ const EnumDef* find_enum(const Program& program, const std::string& name)
     return nullptr;
 }
 
-LLVMBackend::LLVMBackend(const Program& program) : program_(program) {
-    for (const auto& function : program_.functions)
-    {
-        if (function.name == "print" || function.name == "printf" || function.name == "input")
-        {
-            throw CompileError("'" + function.name + "' is a reserved name", function.line, 1);
-        }
-        if (functions_.count(function.name))
-        {
-            throw CompileError("duplicate function '" + function.name + "'", function.line, 1);
-        }
-        functions_[function.name] = &function;
+static bool same_type(const TypeSpec& a, const TypeSpec& b) {
+    if (a.type != b.type) return false;
+    if (a.type == Type::Ptr || a.type == Type::Array) {
+        if (a.pointee != b.pointee) return false;
+        if (a.pointee == Type::Struct && a.struct_name != b.struct_name) return false;
     }
+    if (a.type == Type::Struct) return a.struct_name == b.struct_name;
+    if (a.type != Type::Callback) return true;
+    if (!a.callback || !b.callback) return false;
+    if (!same_type(a.callback->result, b.callback->result)) return false;
+    if (a.callback->params.size() != b.callback->params.size()) return false;
+    for (std::size_t i = 0; i < a.callback->params.size(); ++i)
+        if (!same_type(a.callback->params[i], b.callback->params[i])) return false;
+    return true;
+}
+
+static TypeSpec value_type(const Value& v) {
+    return {v.type, v.pointee, v.struct_name, v.callback};
+}
+
+LLVMBackend::LLVMBackend(const Program& program) : program_(program) {
+    auto add = [&](const std::string& name, const std::vector<Function::Parameter>& params,
+                   TypeSpec result, int line) {
+        if (name == "print" || name == "printf" || name == "input")
+            throw CompileError("'" + name + "' is a reserved name", line, 1);
+        auto sig = std::make_shared<Signature>();
+        for (const auto& p : params)
+            sig->params.push_back({p.type, p.pointee, p.struct_name, p.callback});
+        sig->result = std::move(result);
+        if (!functions_.emplace(name, std::move(sig)).second)
+            throw CompileError("duplicate function '" + name + "'", line, 1);
+    };
+    for (const auto& f : program_.functions)
+        add(f.name, f.parameters, {f.return_type, f.return_pointee, f.return_struct_name, f.return_callback}, f.line);
+    for (const auto& f : program_.externs)
+        add(f.name, f.parameters, {f.return_type, f.return_pointee, f.struct_name, f.return_callback}, f.line);
 }
 
 std::string LLVMBackend::generate_ir() {
@@ -225,14 +248,14 @@ std::string LLVMBackend::generate_ir() {
 
     for (const auto& ext : program_.externs)
     {
-        out << "declare " << llvm_type_name(ext.return_type, Type::I32, ext.struct_name) << " @" << ext.name << "(";
+        out << "declare " << llvm_type_name(ext.return_type, ext.return_pointee, ext.struct_name) << " @" << ext.name << "(";
         for (std::size_t i = 0; i < ext.parameters.size(); ++i)
         {
             if (i)
             {
                 out << ", ";
             }
-            out << llvm_type_name(ext.parameters[i].type, Type::I32, ext.parameters[i].struct_name);
+            out << llvm_type_name(ext.parameters[i].type, ext.parameters[i].pointee, ext.parameters[i].struct_name);
         }
         out << ")\n";
     }
@@ -262,7 +285,7 @@ std::string LLVMBackend::slot_for(const std::string& name, Type type, Type point
 
     const std::string slot = "%" + name + ".addr";
     allocas_ << "  " << slot << " = alloca " << llvm_type << "\n";
-    if (type == Type::Str || type == Type::Array || type == Type::Ptr)
+    if (type == Type::Str || type == Type::Array || type == Type::Ptr || type == Type::Callback)
     {
         allocas_ << "  store " << llvm_type_name(type, pointee, struct_name) << " null, " << llvm_ptr_type(type, pointee, struct_name) << " " << slot << "\n";
     }
@@ -295,6 +318,7 @@ std::string LLVMBackend::llvm_type_name(Type type, Type pointee, const std::stri
         case Type::Str: return "i8*";
         case Type::Array: return "i8*";
         case Type::Ptr: return llvm_type_name(pointee, pointee, struct_name) + "*";
+        case Type::Callback: return "ptr";
         case Type::Struct: return "%" + struct_name;
         case Type::Void: return "void";
     }
@@ -311,6 +335,7 @@ std::string LLVMBackend::llvm_ptr_type(Type type, Type pointee, const std::strin
         case Type::Str: return "i8**";
         case Type::Array: return "i8**";
         case Type::Ptr: return llvm_type_name(pointee, pointee, struct_name) + "*" + "*";
+        case Type::Callback: return "ptr";
         case Type::Struct: return "%" + struct_name + "*";
         case Type::Void: return "void*";
     }
@@ -500,6 +525,10 @@ void LLVMBackend::collect_strings_from_expr(const Expr& expr) {
 void LLVMBackend::emit_function(std::ostringstream& out, const Function& function) {
     current_function_ = &function;
     slots_.clear();
+    types_.clear();
+    pointee_types_.clear();
+    struct_names_.clear();
+    callback_vars_.clear();
     consts_.clear();
     allocas_.str("");
     allocas_.clear();
@@ -515,6 +544,7 @@ void LLVMBackend::emit_function(std::ostringstream& out, const Function& functio
             throw CompileError("duplicate parameter '" + param.name + "'", function.line, 1);
         }
         types_[param.name] = param.type;
+        if (param.callback) callback_vars_[param.name] = param.callback;
         pointee_types_[param.name] = param.pointee;
         struct_names_[param.name] = param.struct_name;
         const std::string slot = slot_for(param.name, param.type, param.pointee);
@@ -589,8 +619,12 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
                 throw CompileError("function must return a value",
                                    ret->line, ret->column);
             }
-            Value value = emit_expr(*ret->value);
+            Value value = emit_expr(*ret->value, true);
             Type ret_type = current_function_->return_type;
+            if ((ret_type == Type::Callback || value.type == Type::Callback) &&
+                !same_type(value_type(value), {ret_type, current_function_->return_pointee,
+                                              current_function_->return_struct_name, current_function_->return_callback}))
+                throw CompileError("callback return type mismatch", ret->line, ret->column);
             std::string ret_ir = value.ir;
             if (ret_type == Type::I64 && value.type == Type::I32)
             {
@@ -616,59 +650,80 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
     }
 
     if (const auto* decl = dynamic_cast<const DeclStmt*>(&statement)){
-        Value value = emit_expr(*decl->value);
-        types_[decl->name] = decl->type;
-        pointee_types_[decl->name] = decl->pointee;
-        struct_names_[decl->name] = decl->struct_name;
-        const std::string slot = slot_for(decl->name, decl->type, decl->pointee);
+        Value value = emit_expr(*decl->value, true);
+        if (decl->type == Type::Callback || value.type == Type::Callback) {
+            if (value.type != Type::Callback || (decl->has_type &&
+                !same_type(value_type(value), {decl->type, decl->pointee, decl->struct_name, decl->callback})))
+                throw CompileError("callback initializer type mismatch", decl->line, decl->column);
+            if (slots_.count(decl->name))
+                throw CompileError("duplicate local '" + decl->name + "'", decl->line, decl->column);
+            types_[decl->name] = Type::Callback;
+            callback_vars_[decl->name] = value.callback;
+            const auto slot = slot_for(decl->name, Type::Callback, Type::I32);
+            body_ << "  store ptr " << value.ir << ", ptr " << slot << "\n";
+            if (decl->is_const) consts_.insert(decl->name);
+            return false;
+        }
+        if (callback_vars_.count(decl->name))
+            throw CompileError("duplicate local '" + decl->name + "'", decl->line, decl->column);
+        // A callback or a forward call has its real result type here, not in the parser.
+        bool infer_result = !decl->has_type && (dynamic_cast<const CallExpr*>(decl->value.get()) ||
+                                                dynamic_cast<const NameExpr*>(decl->value.get()));
+        Type type = infer_result ? value.type : decl->type;
+        Type pointee = infer_result ? value.pointee : decl->pointee;
+        const auto& struct_name = infer_result ? value.struct_name : decl->struct_name;
+        types_[decl->name] = type;
+        pointee_types_[decl->name] = pointee;
+        struct_names_[decl->name] = struct_name;
+        const std::string slot = slot_for(decl->name, type, pointee);
         std::string store_val = value.ir;
         Type store_type = value.type;
-        if (value.type != decl->type)
+        if (value.type != type)
         {
             std::string coerced = next_temp();
             bool coerced_ok = false;
-            if (decl->type == Type::I64 && value.type == Type::I32)
+            if (type == Type::I64 && value.type == Type::I32)
             {
                 body_ << "  " << coerced << " = sext i32 " << value.ir << " to i64\n";
-                store_type = decl->type;
+                store_type = type;
                 coerced_ok = true;
             }
-            else if (decl->type == Type::I64 && value.type == Type::Bool)
+            else if (type == Type::I64 && value.type == Type::Bool)
             {
                 body_ << "  " << coerced << " = zext i1 " << value.ir << " to i64\n";
-                store_type = decl->type;
+                store_type = type;
                 coerced_ok = true;
             }
-            else if (decl->type == Type::F64 && value.type == Type::I32)
+            else if (type == Type::F64 && value.type == Type::I32)
             {
                 body_ << "  " << coerced << " = sitofp i32 " << value.ir << " to double\n";
-                store_type = decl->type;
+                store_type = type;
                 coerced_ok = true;
             }
-            else if (decl->type == Type::F64 && value.type == Type::I64)
+            else if (type == Type::F64 && value.type == Type::I64)
             {
                 body_ << "  " << coerced << " = sitofp i64 " << value.ir << " to double\n";
-                store_type = decl->type;
+                store_type = type;
                 coerced_ok = true;
             }
-            else if (decl->type == Type::F64 && value.type == Type::Bool)
+            else if (type == Type::F64 && value.type == Type::Bool)
             {
                 const std::string zext = next_temp();
                 body_ << "  " << zext << " = zext i1 " << value.ir << " to i64\n";
                 body_ << "  " << coerced << " = sitofp i64 " << zext << " to double\n";
-                store_type = decl->type;
+                store_type = type;
                 coerced_ok = true;
             }
-            else if (decl->type == Type::I32 && value.type == Type::I64)
+            else if (type == Type::I32 && value.type == Type::I64)
             {
                 body_ << "  " << coerced << " = trunc i64 " << value.ir << " to i32\n";
-                store_type = decl->type;
+                store_type = type;
                 coerced_ok = true;
             }
-            else if (decl->type == Type::Ptr && value.type == Type::Ptr)
+            else if (type == Type::Ptr && value.type == Type::Ptr)
             {
-                body_ << "  " << coerced << " = bitcast i8* " << value.ir << " to " << llvm_type_name(decl->type, decl->pointee, decl->struct_name) << " null\n";
-                store_type = decl->type;
+                body_ << "  " << coerced << " = bitcast i8* " << value.ir << " to " << llvm_type_name(type, pointee, struct_name) << " null\n";
+                store_type = type;
                 coerced_ok = true;
             }
             if (coerced_ok)
@@ -684,7 +739,7 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
             }
         }
 
-        body_ << "  store " << llvm_type_name(store_type, decl->pointee, decl->struct_name) << " " << store_val << ", " << llvm_ptr_type(store_type, decl->pointee, decl->struct_name) << " " << slot << "\n";
+        body_ << "  store " << llvm_type_name(store_type, pointee, struct_name) << " " << store_val << ", " << llvm_ptr_type(store_type, pointee, struct_name) << " " << slot << "\n";
         if (decl->is_const)
         {
             consts_.insert(decl->name);
@@ -727,6 +782,16 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
         {
             throw CompileError("cannot assign to const variable '" + assign->name + "'",
                                assign->line, assign->column);
+        }
+        auto cb = callback_vars_.find(assign->name);
+        if (cb != callback_vars_.end()) {
+            if (assign->op != AssignOp::Assign)
+                throw CompileError("callbacks cannot be used with compound assignment", assign->line, assign->column);
+            Value v = emit_expr(*assign->value, true);
+            if (!same_type(value_type(v), {Type::Callback, Type::I32, "", cb->second}))
+                throw CompileError("callback assignment type mismatch", assign->line, assign->column);
+            body_ << "  store ptr " << v.ir << ", ptr " << slots_.at(assign->name) << "\n";
+            return false;
         }
         Type var_type = types_[assign->name];
         Type var_pointee = pointee_types_[assign->name];
@@ -781,6 +846,8 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
         else
         {
             Value value = emit_expr(*assign->value);
+            if (value.type == Type::Callback)
+                throw CompileError("declare a callback with var or const first", assign->line, assign->column);
             result_ir = value.ir;
             result_type = value.type;
         }
@@ -1303,151 +1370,70 @@ bool LLVMBackend::emit_statement(const Stmt& statement) {
 }
 
 Value LLVMBackend::emit_call(const CallExpr& call, bool as_statement) {
-    for (const auto& ext : program_.externs)
-    {
-        if (ext.name == call.name)
-        {
-            if (call.args.size() != ext.parameters.size())
-            {
-                throw CompileError("wrong number of arguments for '" + call.name + "'",
-                                   call.line, call.column);
-            }
-            const bool is_void = ext.return_type == Type::Void;
-            if (is_void && !as_statement)
-            {
-                throw CompileError("void function '" + call.name + "' cannot be used as an expression",
-                                   call.line, call.column);
-            }
+    Callback sig;
+    std::string callee;
+    auto local = slots_.find(call.name);
+    if (local != slots_.end()) {
+        auto cb = callback_vars_.find(call.name);
+        if (cb == callback_vars_.end())
+            throw CompileError("'" + call.name + "' is not callable", call.line, call.column);
+        sig = cb->second;
+        callee = next_temp();
+        body_ << "  " << callee << " = load ptr, ptr " << local->second << "\n";
+    } else {
+        auto f = functions_.find(call.name);
+        if (f == functions_.end())
+            throw CompileError("unknown function '" + call.name + "'", call.line, call.column);
+        sig = f->second;
+        callee = "@" + call.name;
+    }
 
-            std::vector<std::string> args;
-            for (std::size_t i = 0; i < call.args.size(); ++i)
-            {
-                Value arg_value = emit_expr(*call.args[i]);
-                std::string arg_ir = arg_value.ir;
-                Type arg_type = arg_value.type;
+    const auto& ret = sig->result;
+    if (ret.type == Type::Void && !as_statement)
+        throw CompileError("void function '" + call.name + "' cannot be used as an expression", call.line, call.column);
+    if (sig->params.size() != call.args.size())
+        throw CompileError("wrong number of arguments for '" + call.name + "'", call.line, call.column);
 
-                if (ext.parameters[i].type == Type::I64 && arg_type == Type::I32)
-                {
-                    const std::string coerced = next_temp();
-                    body_ << "  " << coerced << " = sext i32 " << arg_value.ir << " to i64\n";
-                    arg_ir = coerced;
-                    arg_type = Type::I64;
-                }
-                else if (ext.parameters[i].type == Type::I32 && arg_type == Type::I64)
-                {
-                    const std::string coerced = next_temp();
-                    body_ << "  " << coerced << " = trunc i64 " << arg_value.ir << " to i32\n";
-                    arg_ir = coerced;
-                    arg_type = Type::I32;
-                }
-
-                if (arg_type != ext.parameters[i].type)
-                {
-                    throw CompileError("type mismatch in call argument", call.line, call.column);
-                }
-                args.push_back(arg_ir);
-            }
-
-            std::string result;
-            body_ << "  ";
-            if (!is_void)
-            {
-                result = next_temp();
-                body_ << "  " << result << " = ";
-                body_ << "call " << llvm_type_name(ext.return_type, Type::I32, ext.struct_name) << " @" << call.name << "(";
-            }
-            else
-            {
-                body_ << "call void @" << call.name << "(";
-            }
-            for (std::size_t i = 0; i < args.size(); ++i)
-            {
-                if (i)
-                {
-                    body_ << ", ";
-                }
-                body_ << llvm_type_name(ext.parameters[i].type, Type::I32, ext.parameters[i].struct_name) << " " << args[i];
-            }
-            body_ << ")\n";
-            return {result, ext.return_type == Type::Bool, ext.return_type, Type::I32, ext.struct_name};
+    std::ostringstream args;
+    for (std::size_t i = 0; i < sig->params.size(); ++i) {
+        const auto& p = sig->params[i];
+        Value v = emit_expr(*call.args[i], true);
+        if ((p.type == Type::I64 && v.type == Type::I32) || (p.type == Type::I32 && v.type == Type::I64)) {
+            const auto cast = next_temp();
+            body_ << "  " << cast << (p.type == Type::I64 ? " = sext i32 " : " = trunc i64 ")
+                  << v.ir << (p.type == Type::I64 ? " to i64\n" : " to i32\n");
+            v.ir = cast;
+            v.type = p.type;
         }
-    }
-
-    auto it = functions_.find(call.name);
-    if (it == functions_.end())
-    {
-        throw CompileError("unknown function '" + call.name + "'", call.line, call.column);
-    }
-
-    const Function& target = *it->second;
-    const bool is_void = target.return_type == Type::Void;
-    if (is_void && !as_statement)
-    {
-        throw CompileError("void function '" + call.name + "' cannot be used as an expression",
-                           call.line, call.column);
-    }
-    if (call.args.size() != target.parameters.size())
-    {
-        throw CompileError("wrong number of arguments for '" + call.name + "'",
-                           call.line, call.column);
-    }
-
-    std::vector<std::string> args;
-    for (std::size_t i = 0; i < call.args.size(); ++i)
-    {
-        const auto& param = target.parameters[i];
-        Type param_type = param.type;
-        Value arg_value = emit_expr(*call.args[i]);
-        std::string arg_ir = arg_value.ir;
-        Type arg_type = arg_value.type;
-
-        if (param_type == Type::I64 && arg_type == Type::I32)
-        {
-            const std::string coerced = next_temp();
-            body_ << "  " << coerced << " = sext i32 " << arg_value.ir << " to i64\n";
-            arg_ir = coerced;
-            arg_type = Type::I64;
+        if (p.type == Type::Ptr && v.type == Type::Ptr && v.ir == "null") {
+            v.pointee = p.pointee;
+            v.struct_name = p.struct_name;
         }
-        else if (param_type == Type::I32 && arg_type == Type::I64)
-        {
-            const std::string coerced = next_temp();
-            body_ << "  " << coerced << " = trunc i64 " << arg_value.ir << " to i32\n";
-            arg_ir = coerced;
-            arg_type = Type::I32;
-        }
-
-        if (arg_type != param_type)
-        {
-            throw CompileError("type mismatch in call argument", call.line, call.column);
-        }
-        args.push_back(arg_ir);
+        if (!same_type(p, value_type(v)))
+            throw CompileError("type mismatch in call argument " + std::to_string(i + 1) + " to '" + call.name + "'",
+                               call.args[i]->line, call.args[i]->column);
+        if (i) args << ", ";
+        args << llvm_type_name(p.type, p.pointee, p.struct_name) << " " << v.ir;
     }
-
     std::string result;
     body_ << "  ";
-    if (!is_void)
-    {
+    if (ret.type != Type::Void) {
         result = next_temp();
-        body_ << "  " << result << " = ";
-        body_ << "call " << llvm_type_name(target.return_type, target.return_pointee, target.return_struct_name) << " @" << call.name << "(";
+        body_ << result << " = ";
     }
-    else
-    {
-        body_ << "call void @" << call.name << "(";
-    }
-    for (std::size_t i = 0; i < args.size(); ++i)
-    {
-        if (i)
-        {
-            body_ << ", ";
-        }
-        body_ << llvm_type_name(target.parameters[i].type, target.parameters[i].pointee, target.parameters[i].struct_name) << " " << args[i];
-    }
-    body_ << ")\n";
-    return {result, target.return_type == Type::Bool, target.return_type, target.return_pointee, target.return_struct_name};
+    body_ << "call " << llvm_type_name(ret.type, ret.pointee, ret.struct_name) << " " << callee
+          << "(" << args.str() << ")\n";
+    return {result, ret.type == Type::Bool, ret.type, ret.pointee, ret.struct_name, ret.callback};
 }
 
-Value LLVMBackend::emit_expr(const Expr& expr) {
+Value LLVMBackend::emit_expr(const Expr& expr, bool allow_callback) {
+    auto v = emit_value(expr);
+    if (v.type == Type::Callback && !allow_callback)
+        throw CompileError("callback value is not valid here", expr.line, expr.column);
+    return v;
+}
+
+Value LLVMBackend::emit_value(const Expr& expr) {
     if (const auto* integer = dynamic_cast<const IntExpr*>(&expr))
     {
         return {std::to_string(integer->value), false, Type::I32};
@@ -1745,6 +1731,9 @@ if (global_name.empty())
         auto it = slots_.find(name->name);
         if (it == slots_.end())
         {
+            auto f = functions_.find(name->name);
+            if (f != functions_.end())
+                return {"@" + name->name, false, Type::Callback, Type::I32, "", f->second};
             throw CompileError("unknown variable '" + name->name + "'",
                                name->line, name->column);
         }
@@ -1753,7 +1742,8 @@ if (global_name.empty())
         std::string var_struct_name = struct_names_[name->name];
         const std::string result = next_temp();
         body_ << "  " << result << " = load " << llvm_type_name(var_type, var_pointee, var_struct_name) << ", " << llvm_ptr_type(var_type, var_pointee, var_struct_name) << " " << it->second << "\n";
-        return {result, var_type == Type::Bool, var_type, Type::I32, var_struct_name};
+        return {result, var_type == Type::Bool, var_type, var_pointee, var_struct_name,
+                var_type == Type::Callback ? callback_vars_.at(name->name) : Callback{}};
     }
 
 if (const auto* array_access = dynamic_cast<const ArrayAccessExpr*>(&expr))
@@ -1812,7 +1802,9 @@ if (const auto* array_access = dynamic_cast<const ArrayAccessExpr*>(&expr))
                                    name->line, name->column);
             }
             Type var_type = types_[name->name];
-            return {it->second, false, Type::Ptr, var_type};
+            if (var_type == Type::Callback)
+                throw CompileError("pass the callback itself, not its address", addr->line, addr->column);
+            return {it->second, false, Type::Ptr, var_type, struct_names_[name->name]};
         }
         throw CompileError("address-of requires a variable", addr->line, addr->column);
     }

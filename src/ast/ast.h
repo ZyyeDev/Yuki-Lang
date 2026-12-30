@@ -10,7 +10,24 @@ namespace yuki
 {
 enum class Type
 {
-    I32, I64, F64, Bool, Str, Void, Array, Ptr, Struct
+    I32, I64, F64, Bool, Str, Void, Array, Ptr, Struct, Callback
+};
+
+struct Signature;
+using Callback = std::shared_ptr<const Signature>;
+
+struct TypeSpec
+{
+    Type type = Type::I32;
+    Type pointee = Type::I32;
+    std::string struct_name;
+    Callback callback = {};
+};
+
+struct Signature
+{
+    std::vector<TypeSpec> params;
+    TypeSpec result;
 };
 
 enum class BinOp
@@ -402,6 +419,8 @@ struct DeclStmt : Stmt
     std::string struct_name;
     ExprPtr value;
     bool is_const;
+    bool has_type = false;
+    Callback callback = {};
 
     DeclStmt(std::string n, Type t, Type p, std::string s, ExprPtr v, bool c)
         : name(std::move(n)), type(t), pointee(p), struct_name(std::move(s)), value(std::move(v)), is_const(c) {}
@@ -437,11 +456,13 @@ struct Function
         Type type;
         Type pointee = Type::I32;
         std::string struct_name;
+        Callback callback = {};
     };
     std::vector<Parameter> parameters;
     Type return_type = Type::Void;
     Type return_pointee = Type::I32;
     std::string return_struct_name;
+    Callback return_callback = {};
     std::vector<StmtPtr> body;
     int line = 1;
 
@@ -458,6 +479,8 @@ struct ExternFuncDecl : Stmt
     std::vector<Function::Parameter> parameters;
     Type return_type = Type::Void;
     std::string struct_name;
+    Type return_pointee = Type::I32;
+    Callback return_callback = {};
 
     ExternFuncDecl(std::string n, std::vector<Function::Parameter> p, Type t, std::string s)
         : name(std::move(n)), parameters(std::move(p)), return_type(t), struct_name(std::move(s)) {}

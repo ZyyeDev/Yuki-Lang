@@ -31,7 +31,7 @@ Parser::Parser(std::vector<Token> tokens) : tokens_(std::move(tokens)), base_dir
 
 Parser::Parser(std::vector<Token> tokens, const fs::path& base_dir) : tokens_(std::move(tokens)), base_dir_(base_dir) {}
 
-Program Parser::parse() {
+Program Parser::parse(bool header) {
     program_.functions.clear();
     program_.structs.clear();
     program_.includes.clear();
@@ -86,6 +86,12 @@ Program Parser::parse() {
     for (const auto& inc : program_.includes)
     {
         Program included = parse_from_file(inc.path);
+        program_.externs.insert(program_.externs.end(),
+                                std::make_move_iterator(included.externs.begin()),
+                                std::make_move_iterator(included.externs.end()));
+        program_.enums.insert(program_.enums.end(),
+                              std::make_move_iterator(included.enums.begin()),
+                              std::make_move_iterator(included.enums.end()));
         included_structs.insert(included_structs.end(),
                                 std::make_move_iterator(included.structs.begin()),
                                 std::make_move_iterator(included.structs.end()));
@@ -109,7 +115,7 @@ Program Parser::parse() {
         skip_newlines();
     }
 
-    if (program_.functions.empty())
+    if (!header && program_.functions.empty())
     {
         fail(peek(), "expected at least one function");
     }
@@ -123,7 +129,7 @@ Program Parser::parse_from_file(const std::string& path) {
     yuki::Lexer lexer(source);
     Parser included_parser(lexer.scan());
     included_parser.base_dir_ = fs::path(resolved).parent_path();
-    return included_parser.parse();
+    return included_parser.parse(true);
 }
 
 std::string Parser::resolve_include_path(const std::string& path) {
@@ -226,8 +232,9 @@ Function Parser::parse_function() {
             consume(TokenKind::Colon, "expected ':' after parameter name");
             Type param_pointee = Type::I32;
             std::string param_struct_name;
-            Type param_type = parse_type(param_pointee, param_struct_name);
-            function.parameters.push_back(Function::Parameter{param_name, param_type, param_pointee, param_struct_name});
+            Callback callback;
+            Type param_type = parse_type(param_pointee, param_struct_name, &callback);
+            function.parameters.push_back(Function::Parameter{param_name, param_type, param_pointee, param_struct_name, callback});
         } while (match(TokenKind::Comma));
     }
 
@@ -238,7 +245,7 @@ Function Parser::parse_function() {
     {
         Type return_pointee = Type::I32;
         std::string return_struct_name;
-        function.return_type = parse_type(return_pointee, return_struct_name);
+        function.return_type = parse_type(return_pointee, return_struct_name, &function.return_callback);
         function.return_pointee = return_pointee;
         function.return_struct_name = return_struct_name;
         if (function.return_type == Type::Ptr)
@@ -611,17 +618,22 @@ StmtPtr Parser::parse_extern() {
             consume(TokenKind::Colon, "expected ':' after parameter name");
             Type param_pointee = Type::I32;
             std::string param_struct_name;
-            Type param_type = parse_type(param_pointee, param_struct_name);
-            params.push_back(Function::Parameter{param_name, param_type, param_pointee, param_struct_name});
+            Callback callback;
+            Type param_type = parse_type(param_pointee, param_struct_name, &callback);
+            params.push_back(Function::Parameter{param_name, param_type, param_pointee, param_struct_name, callback});
         } while (match(TokenKind::Comma));
     }
     consume(TokenKind::RightParen, "expected ')' after parameters");
     consume(TokenKind::Colon, "expected ':' after parameters");
     Type return_pointee = Type::I32;
     std::string return_struct_name;
-    Type return_type = parse_type(return_pointee, return_struct_name);
+    Callback callback;
+    Type return_type = parse_type(return_pointee, return_struct_name, &callback);
     statement_end();
-    return at(std::make_unique<ExternFuncDecl>(name, std::move(params), return_type, return_struct_name), first);
+    auto decl = std::make_unique<ExternFuncDecl>(name, std::move(params), return_type, return_struct_name);
+    decl->return_pointee = return_pointee;
+    decl->return_callback = callback;
+    return at(std::move(decl), first);
 }
 
 StmtPtr Parser::parse_for() {
@@ -722,11 +734,12 @@ StmtPtr Parser::parse_decl() {
     Type type = Type::I32;
     Type pointee = Type::I32;
     std::string struct_name;
+    Callback callback;
     bool has_type = false;
     if (match(TokenKind::Colon))
     {
         has_type = true;
-        type = parse_type(pointee, struct_name);
+        type = parse_type(pointee, struct_name, &callback);
     }
     consume(TokenKind::Equal, "expected '=' after variable name");
     ExprPtr value = parse_expression();
@@ -778,7 +791,10 @@ StmtPtr Parser::parse_decl() {
             }
         }
     }
-    return at(std::make_unique<DeclStmt>(name, type, pointee, struct_name, std::move(value), is_const), first);
+    auto decl = std::make_unique<DeclStmt>(name, type, pointee, struct_name, std::move(value), is_const);
+    decl->has_type = has_type;
+    decl->callback = callback;
+    return at(std::move(decl), first);
 }
 
 StmtPtr Parser::parse_array_decl() {
@@ -1203,10 +1219,31 @@ ExprPtr Parser::parse_array_literal() {
     return at(std::make_unique<ArrayLiteralExpr>(std::move(elements)), peek());
 }
 
-Type Parser::parse_type(Type& out_pointee, std::string& out_struct_name) {
+Type Parser::parse_type(Type& out_pointee, std::string& out_struct_name, Callback* callback) {
     Type type = Type::I32;
     out_pointee = Type::I32;
     out_struct_name = "";
+
+    if (match(TokenKind::Fn))
+    {
+        if (!callback) fail(previous(), "callback type not supported here");
+        auto sig = std::make_shared<Signature>();
+        consume(TokenKind::LeftParen, "expected '(' in callback type");
+        if (!check(TokenKind::RightParen))
+        {
+            do {
+                TypeSpec param;
+                param.type = parse_type(param.pointee, param.struct_name, &param.callback);
+                if (param.type == Type::Void) fail(previous(), "callback parameter cannot be void");
+                sig->params.push_back(std::move(param));
+            } while (match(TokenKind::Comma));
+        }
+        consume(TokenKind::RightParen, "expected ')' in callback type");
+        consume(TokenKind::Arrow, "expected '->' in callback type");
+        sig->result.type = parse_type(sig->result.pointee, sig->result.struct_name, &sig->result.callback);
+        *callback = std::move(sig);
+        return Type::Callback;
+    }
 
     if (match(TokenKind::Ptr))
     {

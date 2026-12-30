@@ -21,7 +21,7 @@ public:
     explicit Parser(std::vector<Token> tokens);
     Parser(std::vector<Token> tokens, const fs::path& base_dir);
 
-    Program parse();
+    Program parse(bool header = false);
     Program parse_from_file(const std::string& path);
 
 private:
@@ -80,7 +80,7 @@ private:
 	StmtPtr parse_deref_assign();
 	StructDef parse_struct_def();
 	EnumDef parse_enum_def();
-	Type parse_type(Type& out_pointee, std::string& out_struct_name);
+	Type parse_type(Type& out_pointee, std::string& out_struct_name, Callback* callback = nullptr);
 
     std::string resolve_include_path(const std::string& path);
 };

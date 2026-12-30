@@ -18,6 +18,7 @@ struct Value
     Type type = Type::I32;
     Type pointee = Type::I32;
     std::string struct_name;
+    Callback callback = {};
 };
 
 class LLVMBackend
@@ -29,7 +30,8 @@ public:
 
 private:
     const Program& program_;
-    std::unordered_map<std::string, const Function*> functions_;
+    std::unordered_map<std::string, Callback> functions_;
+    std::unordered_map<std::string, Callback> callback_vars_;
     std::unordered_map<std::string, std::string> slots_;
     std::unordered_map<std::string, Type> types_;
     std::unordered_map<std::string, Type> pointee_types_;
@@ -58,7 +60,8 @@ private:
     void emit_function(std::ostringstream& out, const Function& function);
     bool emit_block(const std::vector<StmtPtr>& block);
     bool emit_statement(const Stmt& statement);
-    Value emit_expr(const Expr& expr);
+    Value emit_expr(const Expr& expr, bool allow_callback = false);
+    Value emit_value(const Expr& expr);
     Value emit_call(const CallExpr& call, bool as_statement);
     Value emit_module_call(const CallExpr& call);
 

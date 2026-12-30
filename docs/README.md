@@ -6,3 +6,4 @@ Looking for a guide? Start here. To add one, create a Markdown file in `docs/` a
 
 - [Use Yuki files from a CMake C++ project](cmake-cpp.md)
 - [Make a release](releases.md)
+- [Function values and C callbacks](callbacks.md)

@@ -27,9 +27,23 @@ jobs:
       - name: Build compiler
         run: cmake --build build --config Release
 
+      - name: C callback roundtrip
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            python tests/test_callbacks.py build/Release/yukic.exe
+          else
+            python3 tests/test_callbacks.py build/yukic
+          fi
+
       - name: Run test suite
-        if: runner.os != 'Windows'
-        run: bash tests/run_tests.sh build/yukic
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            bash tests/run_tests.sh build/Release/yukic.exe
+          else
+            bash tests/run_tests.sh build/yukic
+          fi
 
       - name: Compile & run example
         if: runner.os != 'Windows'

@@ -1,0 +1,29 @@
+include("callback_bindings.yuki")
+
+function report(n: i32) -> void
+    print(n)
+end
+
+function handle_tick(ctx: ptr i32, n: i32) -> i32
+    ctx.value = n
+    return n * 2
+end
+
+function call_it(cb: function(i32) -> i32, n: i32) -> i32
+    return cb(n)
+end
+
+function main() -> i32
+    var value: i32 = 0
+    set_tick(handle_tick)
+    print(fire_tick(address value, 21))
+    print(value)
+    var later = native_handler()
+    print(later(3))
+    print(call_it(native_increment, 5))
+    var scale = native_scale()
+    var scaled = scale(5.5)
+    print(scaled)
+    notify(report)
+    return 0
+end
